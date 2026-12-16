@@ -2868,3 +2868,32 @@ textarea {
   border-color: #93c5fd;
   color: #1d4ed8;
 }
+
+
+/* Student Read-Only Audio Sync State */
+.audio-player-bar.is-student-locked {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+}
+
+.audio-player-bar.is-student-locked .audio-play-btn:disabled,
+.audio-player-bar.is-student-locked .audio-icon-btn:disabled,
+.audio-player-bar.is-student-locked .audio-slider:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+.audio-locked-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: #e0e7ff;
+  color: #1e40af;
+  font-size: 0.75rem;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+}

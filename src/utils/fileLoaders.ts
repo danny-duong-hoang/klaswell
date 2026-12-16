@@ -196,7 +196,20 @@ export async function loadAudioFile(file: File): Promise<AudioAsset> {
     throw new Error('Vui lòng chọn file âm thanh hợp lệ (ưu tiên MP3, WAV, OGG, M4A).');
   }
 
-  const objectUrl = URL.createObjectURL(file);
+  // Materialize audio bytes in memory so blob playback never breaks if the backing file handle drops.
+  let memoryFile: File = file;
+  if (typeof file.arrayBuffer === 'function' && file.size <= 64 * 1024 * 1024) {
+    try {
+      const buffer = await file.arrayBuffer();
+      memoryFile = new File([buffer], file.name, {
+        type: file.type || 'audio/mpeg',
+      });
+    } catch {
+      memoryFile = file;
+    }
+  }
+
+  const objectUrl = URL.createObjectURL(memoryFile);
 
   try {
     await new Promise<void>((resolve, reject) => {
@@ -222,7 +235,7 @@ export async function loadAudioFile(file: File): Promise<AudioAsset> {
     return {
       name: file.name,
       url: objectUrl,
-      blob: file,
+      blob: memoryFile,
     };
   } catch (err) {
     URL.revokeObjectURL(objectUrl);
