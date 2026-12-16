@@ -1,7 +1,9 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CaseUpper,
   Check,
+  ChevronDown,
+  ChevronUp,
   Circle,
   Download,
   Eraser,
@@ -12,6 +14,7 @@ import {
   Maximize2,
   Minimize2,
   Paintbrush,
+  Pin,
   Redo2,
   RotateCcw,
   Slash,
@@ -65,6 +68,9 @@ interface StudentToolbarProps {
   isExporting: boolean;
   singleLineRibbon: boolean;
   verticalPalette: boolean;
+  compactPalette: boolean;
+  collapsiblePalette: boolean;
+  onToggleCollapsiblePalette: () => void;
   isStudentFullscreen: boolean;
   onExitStudentFullscreen: () => void;
 }
@@ -184,9 +190,47 @@ export const StudentToolbar: React.FC<StudentToolbarProps> = ({
   isExporting,
   singleLineRibbon,
   verticalPalette,
+  compactPalette,
+  collapsiblePalette,
+  onToggleCollapsiblePalette,
   isStudentFullscreen,
   onExitStudentFullscreen,
 }) => {
+  const [isHoverOpen, setIsHoverOpen] = useState(false);
+  const hoverCloseTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (hoverCloseTimerRef.current !== null) {
+        window.clearTimeout(hoverCloseTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!collapsiblePalette) {
+      setIsHoverOpen(false);
+    }
+  }, [collapsiblePalette]);
+
+  const openHoverPopover = () => {
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+    setIsHoverOpen(true);
+  };
+
+  const scheduleCloseHoverPopover = () => {
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+    }
+    hoverCloseTimerRef.current = window.setTimeout(() => {
+      setIsHoverOpen(false);
+      hoverCloseTimerRef.current = null;
+    }, 160);
+  };
+
   const iconSize = singleLineRibbon ? 16 : 19;
   const presetDef = ENGINE_PRESETS[enginePreset] ?? ENGINE_PRESETS.all;
   const visibleTools =
@@ -254,6 +298,39 @@ export const StudentToolbar: React.FC<StudentToolbarProps> = ({
             </button>
           )}
         </div>
+
+        {/* Hover-expandable Palette Trigger (shown when horizontal palette is collapsed) */}
+        {!verticalPalette && collapsiblePalette && (
+          <div
+            className="palette-hover-trigger-wrap"
+            onMouseEnter={openHoverPopover}
+            onMouseLeave={scheduleCloseHoverPopover}
+          >
+            <button
+              type="button"
+              className={`palette-collapse-trigger ${
+                isHoverOpen ? 'is-open' : ''
+              }`}
+              data-testid="palette-collapse-trigger"
+              onClick={() => setIsHoverOpen((prev) => !prev)}
+              title="Rê chuột hoặc bấm để mở bảng màu & cỡ nét"
+              aria-expanded={isHoverOpen}
+            >
+              {usesPalette && (
+                <span
+                  className="palette-trigger-dot"
+                  style={{
+                    backgroundColor: usesSolidSwatch
+                      ? selectedColour.textHex
+                      : selectedColour.swatchHex,
+                  }}
+                />
+              )}
+              <span>{usesPalette ? selectedColour.label : 'Size'}</span>
+              <ChevronDown size={14} />
+            </button>
+          </div>
+        )}
 
         {/* Undo / Redo / Clear all */}
         <div className="tool-group" role="toolbar" aria-label="History controls">
@@ -388,15 +465,23 @@ export const StudentToolbar: React.FC<StudentToolbarProps> = ({
         </div>
       </div>
 
-      {/* Contextual Secondary Row (rendered horizontally only when verticalPalette is off) */}
-      {!verticalPalette && (
+      {/* Contextual Secondary Row (rendered horizontally or as hover-popover when collapsed) */}
+      {!verticalPalette && (!collapsiblePalette || isHoverOpen) && (
         <div
-          className="toolbar-secondary-row"
-          data-testid="toolbar-secondary-row"
+          className={`toolbar-secondary-row ${
+            compactPalette || collapsiblePalette ? 'is-compact' : ''
+          } ${collapsiblePalette ? 'is-hover-popover' : ''}`}
+          data-testid={
+            collapsiblePalette ? 'palette-hover-popover' : 'toolbar-secondary-row'
+          }
+          onMouseEnter={collapsiblePalette ? openHoverPopover : undefined}
+          onMouseLeave={collapsiblePalette ? scheduleCloseHoverPopover : undefined}
         >
           {usesPalette && (
             <div
-              className="palette-strip"
+              className={`palette-strip ${
+                compactPalette || collapsiblePalette ? 'is-compact' : ''
+              }`}
               role="radiogroup"
               aria-label="Colour palette"
             >
@@ -405,6 +490,7 @@ export const StudentToolbar: React.FC<StudentToolbarProps> = ({
                 const displayColor = usesSolidSwatch
                   ? col.textHex
                   : col.swatchHex;
+                const isCompactMode = compactPalette || collapsiblePalette;
                 return (
                   <button
                     key={col.id}
@@ -413,169 +499,208 @@ export const StudentToolbar: React.FC<StudentToolbarProps> = ({
                     aria-checked={isSelected}
                     data-testid={`colour-${col.id}`}
                     className={`colour-swatch-btn ${
-                      isSelected ? 'is-selected' : ''
-                    }`}
+                      isCompactMode ? 'is-compact' : ''
+                    } ${isSelected ? 'is-selected' : ''}`}
                     onClick={() => onSelectColour(col)}
                     title={col.label}
+                    aria-label={col.label}
                   >
                     <span
                       className="colour-circle"
                       style={{ backgroundColor: displayColor }}
                     />
-                    <span className="colour-name">{col.label}</span>
+                    {!isCompactMode && (
+                      <span className="colour-name">{col.label}</span>
+                    )}
                   </button>
                 );
               })}
             </div>
           )}
 
-          {(activeTool === 'colour' ||
-            activeTool === 'highlighter' ||
-            activeTool === 'eraser') && (
-            <div className="size-control-strip">
-              <span className="size-label">
-                {activeTool === 'eraser' ? 'Eraser size:' : 'Size:'}
-              </span>
-              <div className="size-presets">
-                {BRUSH_SIZE_PRESETS.map((preset) => {
-                  const isActive = Math.abs(logicalBrushSize - preset.value) <= 3;
-                  const dotPx = Math.max(7, Math.round(preset.value * 0.42));
-                  return (
-                    <button
-                      key={preset.label}
-                      type="button"
-                      className={`size-dot-btn ${isActive ? 'is-active' : ''}`}
-                      data-testid={`brush-preset-${preset.label}`}
-                      title={preset.title}
-                      onClick={() => onChangeBrushSize(preset.value)}
-                    >
-                      <span
-                        className="size-dot"
-                        style={{
-                          width: `${dotPx}px`,
-                          height: `${dotPx}px`,
-                          backgroundColor:
-                            activeTool === 'eraser'
-                              ? '#64748b'
-                              : selectedColour.swatchHex,
-                        }}
-                      />
-                    </button>
-                  );
-                })}
-              </div>
-              <input
-                type="range"
-                min={6}
-                max={64}
-                step={1}
-                value={logicalBrushSize}
-                onChange={(e) => onChangeBrushSize(Number(e.target.value))}
-                className="brush-size-slider"
-                data-testid="brush-size-slider"
-                aria-label="Brush thickness"
-              />
-              {(activeTool === 'colour' || activeTool === 'highlighter') && (
-                <span className="tool-tip-badge">
-                  Hold Shift for straight line
+          <div className="toolbar-secondary-right">
+            {(activeTool === 'colour' ||
+              activeTool === 'highlighter' ||
+              activeTool === 'eraser') && (
+              <div className="size-control-strip">
+                <span className="size-label">
+                  {activeTool === 'eraser' ? 'Eraser:' : 'Size:'}
                 </span>
+                <div className="size-presets">
+                  {BRUSH_SIZE_PRESETS.map((preset) => {
+                    const isActive = Math.abs(logicalBrushSize - preset.value) <= 3;
+                    const dotPx = Math.max(7, Math.round(preset.value * 0.42));
+                    return (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        className={`size-dot-btn ${isActive ? 'is-active' : ''}`}
+                        data-testid={`brush-preset-${preset.label}`}
+                        title={preset.title}
+                        onClick={() => onChangeBrushSize(preset.value)}
+                      >
+                        <span
+                          className="size-dot"
+                          style={{
+                            width: `${dotPx}px`,
+                            height: `${dotPx}px`,
+                            backgroundColor:
+                              activeTool === 'eraser'
+                                ? '#64748b'
+                                : selectedColour.swatchHex,
+                          }}
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+                <input
+                  type="range"
+                  min={6}
+                  max={64}
+                  step={1}
+                  value={logicalBrushSize}
+                  onChange={(e) => onChangeBrushSize(Number(e.target.value))}
+                  className="brush-size-slider"
+                  data-testid="brush-size-slider"
+                  aria-label="Brush thickness"
+                />
+                {!compactPalette &&
+                  !collapsiblePalette &&
+                  (activeTool === 'colour' || activeTool === 'highlighter') && (
+                    <span className="tool-tip-badge">
+                      Hold Shift for straight line
+                    </span>
+                  )}
+              </div>
+            )}
+
+            {activeTool === 'line' && (
+              <div className="text-options-strip">
+                <div className="size-presets">
+                  <span className="size-label">Line:</span>
+                  {LINE_WIDTH_PRESETS.map((preset) => {
+                    const isActive =
+                      Math.abs(logicalLineWidth - preset.value) <= 1;
+                    return (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        className={`text-size-btn ${isActive ? 'is-active' : ''}`}
+                        data-testid={`line-preset-${preset.label}`}
+                        title={preset.title}
+                        onClick={() => onChangeLineWidth(preset.value)}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                {!compactPalette && !collapsiblePalette && (
+                  <span className="tool-tip-badge">
+                    Drag to draw • Hold Shift for horizontal / vertical
+                  </span>
+                )}
+              </div>
+            )}
+
+            {(activeTool === 'tick' ||
+              activeTool === 'cross' ||
+              activeTool === 'circle') && (
+              <div className="text-options-strip">
+                <div className="size-presets">
+                  <span className="size-label">Mark:</span>
+                  {STAMP_SIZE_PRESETS.map((preset) => {
+                    const isActive =
+                      Math.abs(logicalStampSize - preset.value) <= 2;
+                    return (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        className={`text-size-btn ${isActive ? 'is-active' : ''}`}
+                        data-testid={`stamp-preset-${preset.label}`}
+                        title={preset.title}
+                        onClick={() => onChangeStampSize(preset.value)}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                {!compactPalette && !collapsiblePalette && (
+                  <span className="tool-tip-badge">
+                    {activeTool === 'circle'
+                      ? 'Click to circle A/B/C • Drag to circle a whole word'
+                      : 'Click inside a box to place mark • Drag to adjust'}
+                  </span>
+                )}
+              </div>
+            )}
+
+            {(activeTool === 'text' || activeTool === 'letter') && (
+              <div className="text-options-strip">
+                <div className="size-presets">
+                  <span className="size-label">Text:</span>
+                  {TEXT_SIZE_PRESETS.map((preset) => {
+                    const isActive = Math.abs(logicalTextSize - preset.value) <= 3;
+                    return (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        className={`text-size-btn ${isActive ? 'is-active' : ''}`}
+                        data-testid={`text-preset-${preset.label}`}
+                        title={preset.title}
+                        onClick={() => onChangeTextSize(preset.value)}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                {!compactPalette && !collapsiblePalette && (
+                  <span className="tool-tip-badge">
+                    {activeTool === 'letter'
+                      ? 'Click inside a box [ ] to type an uppercase letter A–Z'
+                      : 'Click picture to write • Drag words to move'}
+                  </span>
+                )}
+              </div>
+            )}
+
+            {activeTool === 'pan' && !compactPalette && !collapsiblePalette && (
+              <div className="text-options-strip">
+                <span className="tool-tip-badge">
+                  Drag the picture or use scrollbars to look around when zoomed in.
+                </span>
+              </div>
+            )}
+
+            <button
+              type="button"
+              className="palette-pin-toggle-btn"
+              data-testid={
+                collapsiblePalette ? 'btn-pin-palette' : 'btn-collapse-palette'
+              }
+              onClick={onToggleCollapsiblePalette}
+              title={
+                collapsiblePalette
+                  ? 'Ghim cố định thanh bảng màu'
+                  : 'Thu gọn thanh bảng màu (bung ra khi rê chuột)'
+              }
+            >
+              {collapsiblePalette ? (
+                <>
+                  <Pin size={13} />
+                  <span>Ghim</span>
+                </>
+              ) : (
+                <>
+                  <ChevronUp size={14} />
+                  <span>Thu gọn</span>
+                </>
               )}
-            </div>
-          )}
-
-          {activeTool === 'line' && (
-            <div className="text-options-strip">
-              <div className="size-presets">
-                <span className="size-label">Line:</span>
-                {LINE_WIDTH_PRESETS.map((preset) => {
-                  const isActive =
-                    Math.abs(logicalLineWidth - preset.value) <= 1;
-                  return (
-                    <button
-                      key={preset.label}
-                      type="button"
-                      className={`text-size-btn ${isActive ? 'is-active' : ''}`}
-                      data-testid={`line-preset-${preset.label}`}
-                      title={preset.title}
-                      onClick={() => onChangeLineWidth(preset.value)}
-                    >
-                      {preset.label}
-                    </button>
-                  );
-                })}
-              </div>
-              <span className="tool-tip-badge">
-                Drag to draw • Hold Shift for horizontal / vertical
-              </span>
-            </div>
-          )}
-
-          {(activeTool === 'tick' ||
-            activeTool === 'cross' ||
-            activeTool === 'circle') && (
-            <div className="text-options-strip">
-              <div className="size-presets">
-                <span className="size-label">Mark size:</span>
-                {STAMP_SIZE_PRESETS.map((preset) => {
-                  const isActive =
-                    Math.abs(logicalStampSize - preset.value) <= 2;
-                  return (
-                    <button
-                      key={preset.label}
-                      type="button"
-                      className={`text-size-btn ${isActive ? 'is-active' : ''}`}
-                      data-testid={`stamp-preset-${preset.label}`}
-                      title={preset.title}
-                      onClick={() => onChangeStampSize(preset.value)}
-                    >
-                      {preset.label}
-                    </button>
-                  );
-                })}
-              </div>
-              <span className="tool-tip-badge">
-                {activeTool === 'circle'
-                  ? 'Click to circle A/B/C • Drag to circle a whole word'
-                  : 'Click inside a box to place mark • Drag to adjust'}
-              </span>
-            </div>
-          )}
-
-          {(activeTool === 'text' || activeTool === 'letter') && (
-            <div className="text-options-strip">
-              <div className="size-presets">
-                <span className="size-label">Text size:</span>
-                {TEXT_SIZE_PRESETS.map((preset) => {
-                  const isActive = Math.abs(logicalTextSize - preset.value) <= 3;
-                  return (
-                    <button
-                      key={preset.label}
-                      type="button"
-                      className={`text-size-btn ${isActive ? 'is-active' : ''}`}
-                      data-testid={`text-preset-${preset.label}`}
-                      title={preset.title}
-                      onClick={() => onChangeTextSize(preset.value)}
-                    >
-                      {preset.label}
-                    </button>
-                  );
-                })}
-              </div>
-              <span className="tool-tip-badge">
-                {activeTool === 'letter'
-                  ? 'Click inside a box [ ] to type an uppercase letter A–Z'
-                  : 'Click picture to write • Drag words to move'}
-              </span>
-            </div>
-          )}
-
-          {activeTool === 'pan' && (
-            <div className="text-options-strip">
-              <span className="tool-tip-badge">
-                Drag the picture or use scrollbars to look around when zoomed in.
-              </span>
-            </div>
-          )}
+            </button>
+          </div>
         </div>
       )}
     </div>

@@ -11,6 +11,8 @@ export const LEGACY_SETTINGS_STORAGE_KEY = 'lcw_app_settings_v1';
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   verticalPalette: false,
   singleLineRibbon: false,
+  compactPalette: true,
+  collapsiblePalette: false,
   ctrlWheelZoom: true,
   spacebarPan: true,
   shiftAxisLock: true,

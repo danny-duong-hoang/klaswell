@@ -887,6 +887,7 @@ textarea {
 
 /* Student Toolbar */
 .student-toolbar-shell {
+  position: relative;
   background: var(--bg-surface);
   border-bottom: 2px solid var(--border-subtle);
   padding: 8px 14px;
@@ -894,7 +895,7 @@ textarea {
   flex-direction: column;
   gap: 8px;
   flex-shrink: 0;
-  z-index: 15;
+  z-index: 22;
 }
 
 .student-toolbar-shell.is-single-line {
@@ -2696,4 +2697,174 @@ textarea {
     max-width: 100%;
     padding-bottom: 2px;
   }
+}
+
+
+/* --- Compact 1-line & Hover-Expandable Palette --- */
+.toolbar-secondary-row.is-compact {
+  min-height: 38px;
+  padding-top: 5px;
+  gap: 10px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.toolbar-secondary-row.is-hover-popover {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 12px;
+  right: 12px;
+  min-height: 44px;
+  padding: 7px 12px;
+  background: #ffffff;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 14px;
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.18);
+  z-index: 45;
+  border-top: 1.5px solid #cbd5e1;
+}
+
+.palette-strip.is-compact {
+  flex-wrap: nowrap;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.colour-swatch-btn.is-compact {
+  min-width: 30px;
+  padding: 3px;
+  border-radius: 999px;
+}
+
+.colour-swatch-btn.is-compact .colour-circle {
+  width: 22px;
+  height: 22px;
+}
+
+.toolbar-secondary-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.palette-hover-trigger-wrap {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.palette-collapse-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 5px 11px;
+  border-radius: 10px;
+  border: 1.5px solid #cbd5e1;
+  background: #f8fafc;
+  color: #1e293b;
+  font-size: 0.83rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.palette-collapse-trigger:hover,
+.palette-collapse-trigger.is-open {
+  background: #eff6ff;
+  border-color: #3b82f6;
+  color: #1d4ed8;
+}
+
+.palette-trigger-dot {
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(15, 23, 42, 0.25);
+  flex-shrink: 0;
+}
+
+.palette-pin-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1.5px solid #cbd5e1;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 0.77rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.palette-pin-toggle-btn:hover {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+/* Collapsible Vertical Sidebar Rail + Hover Expand */
+.vertical-sidebar-slot {
+  position: relative;
+  flex-shrink: 0;
+  display: flex;
+}
+
+.vertical-sidebar-slot.is-collapsible {
+  width: 48px;
+  z-index: 25;
+}
+
+.vertical-tool-sidebar.is-collapsible {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 48px;
+  padding: 8px 6px;
+  transition: width 0.16s ease, box-shadow 0.16s ease;
+}
+
+.vertical-tool-sidebar.is-collapsible.is-hover-expanded {
+  width: 138px;
+  padding: 10px 8px;
+  box-shadow: 8px 0 24px rgba(15, 23, 42, 0.16);
+}
+
+.vertical-tool-sidebar.is-compact {
+  gap: 10px;
+}
+
+.sidebar-palette-grid.is-rail {
+  grid-template-columns: 1fr;
+  justify-items: center;
+}
+
+.vertical-collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  min-height: 28px;
+  padding: 3px 6px;
+  border-radius: 8px;
+  border: 1.5px solid #cbd5e1;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.vertical-collapse-btn:hover {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #1d4ed8;
 }

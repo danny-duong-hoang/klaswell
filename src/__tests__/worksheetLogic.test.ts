@@ -17,6 +17,8 @@ describe('Listen, Colour & Write core logic', () => {
     expect(DEFAULT_APP_SETTINGS).toEqual({
       verticalPalette: false,
       singleLineRibbon: false,
+      compactPalette: true,
+      collapsiblePalette: false,
       ctrlWheelZoom: true,
       spacebarPan: true,
       shiftAxisLock: true,

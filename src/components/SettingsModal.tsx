@@ -2,8 +2,10 @@ import React from 'react';
 import {
   Columns2,
   Hand,
+  Minimize2,
   Mouse,
   MoveHorizontal,
+  Palette,
   PanelTop,
   RotateCcw,
   SlidersHorizontal,
@@ -112,6 +114,50 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               data-testid="setting-single-line-ribbon"
               checked={settings.singleLineRibbon}
               onChange={() => toggle('singleLineRibbon')}
+            />
+          </label>
+
+          <label className="setting-row" htmlFor="toggle-compact-palette">
+            <div className="setting-icon-box amber">
+              <Palette size={20} />
+            </div>
+            <div className="setting-info">
+              <span className="setting-label">
+                Thanh bảng màu nhỏ gọn 1 đường (Compact)
+              </span>
+              <span className="setting-desc">
+                Hiển thị các chấm màu và cỡ nét gọn nhẹ trên đúng 1 hàng ngang để tiết kiệm tối đa chiều cao cho đề bài.
+              </span>
+            </div>
+            <input
+              id="toggle-compact-palette"
+              type="checkbox"
+              className="setting-switch"
+              data-testid="setting-compact-palette"
+              checked={settings.compactPalette}
+              onChange={() => toggle('compactPalette')}
+            />
+          </label>
+
+          <label className="setting-row" htmlFor="toggle-collapsible-palette">
+            <div className="setting-icon-box emerald">
+              <Minimize2 size={20} />
+            </div>
+            <div className="setting-info">
+              <span className="setting-label">
+                Thu gọn bảng màu, bung ra khi rê chuột (Hover)
+              </span>
+              <span className="setting-desc">
+                Ẩn hẳn thanh bảng màu thành nút tròn nhỏ gọn; khi rê chuột vào (hoặc chạm) bảng màu sẽ bung nổi lên để chọn nhanh.
+              </span>
+            </div>
+            <input
+              id="toggle-collapsible-palette"
+              type="checkbox"
+              className="setting-switch"
+              data-testid="setting-collapsible-palette"
+              checked={settings.collapsiblePalette}
+              onChange={() => toggle('collapsiblePalette')}
             />
           </label>
         </div>

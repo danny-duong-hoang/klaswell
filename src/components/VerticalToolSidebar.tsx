@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { ChevronLeft, ChevronRight, Pin } from 'lucide-react';
 import {
   BRUSH_SIZE_PRESETS,
   COLOUR_PALETTE,
@@ -20,6 +21,9 @@ interface VerticalToolSidebarProps {
   onChangeStampSize: (size: number) => void;
   logicalTextSize: number;
   onChangeTextSize: (size: number) => void;
+  compactPalette: boolean;
+  collapsiblePalette: boolean;
+  onToggleCollapsiblePalette: () => void;
 }
 
 export const VerticalToolSidebar: React.FC<VerticalToolSidebarProps> = ({
@@ -34,56 +38,108 @@ export const VerticalToolSidebar: React.FC<VerticalToolSidebarProps> = ({
   onChangeStampSize,
   logicalTextSize,
   onChangeTextSize,
+  compactPalette,
+  collapsiblePalette,
+  onToggleCollapsiblePalette,
 }) => {
+  const [isHovered, setIsHovered] = useState(false);
   const usesPalette = activeTool !== 'eraser' && activeTool !== 'pan';
   const usesSolidSwatch =
     activeTool !== 'colour' && activeTool !== 'highlighter';
 
-  return (
-    <aside
-      className="vertical-tool-sidebar"
-      data-testid="vertical-tool-sidebar"
-      aria-label="Colour and size options"
-    >
-      {usesPalette && (
-        <div className="sidebar-group">
-          <span className="sidebar-group-label">Colours</span>
-          <div
-            className="sidebar-palette-grid"
-            role="radiogroup"
-            aria-label="Colour palette"
-          >
-            {COLOUR_PALETTE.map((col) => {
-              const isSelected = selectedColour.id === col.id;
-              const displayColor = usesSolidSwatch
-                ? col.textHex
-                : col.swatchHex;
-              return (
-                <button
-                  key={col.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={isSelected}
-                  data-testid={`colour-${col.id}`}
-                  className={`colour-swatch-btn vertical ${
-                    isSelected ? 'is-selected' : ''
-                  }`}
-                  onClick={() => onSelectColour(col)}
-                  title={col.label}
-                >
-                  <span
-                    className="colour-circle"
-                    style={{ backgroundColor: displayColor }}
-                  />
-                  <span className="colour-name">{col.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
+  const isCollapsedRail = collapsiblePalette && !isHovered;
 
-      {(activeTool === 'colour' ||
+  return (
+    <div
+      className={`vertical-sidebar-slot ${
+        collapsiblePalette ? 'is-collapsible' : ''
+      }`}
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
+    >
+      <aside
+        className={`vertical-tool-sidebar ${
+          compactPalette ? 'is-compact' : ''
+        } ${collapsiblePalette ? 'is-collapsible' : ''} ${
+          isHovered ? 'is-hover-expanded' : ''
+        }`}
+        data-testid="vertical-tool-sidebar"
+        aria-label="Colour and size options"
+      >
+        <button
+          type="button"
+          className="vertical-collapse-btn"
+          data-testid="btn-toggle-vertical-collapse"
+          onClick={onToggleCollapsiblePalette}
+          title={
+            collapsiblePalette
+              ? 'Ghim thanh màu dọc'
+              : 'Thu gọn thanh màu dọc (bung khi rê chuột)'
+          }
+        >
+          {collapsiblePalette ? (
+            isCollapsedRail ? (
+              <ChevronRight size={15} />
+            ) : (
+              <>
+                <Pin size={13} />
+                <span>Ghim</span>
+              </>
+            )
+          ) : (
+            <>
+              <ChevronLeft size={14} />
+              <span>Thu gọn</span>
+            </>
+          )}
+        </button>
+
+        {usesPalette && (
+          <div className="sidebar-group">
+            {!isCollapsedRail && (
+              <span className="sidebar-group-label">Colours</span>
+            )}
+            <div
+              className={`sidebar-palette-grid ${
+                isCollapsedRail ? 'is-rail' : ''
+              }`}
+              role="radiogroup"
+              aria-label="Colour palette"
+            >
+              {COLOUR_PALETTE.map((col) => {
+                const isSelected = selectedColour.id === col.id;
+                const displayColor = usesSolidSwatch
+                  ? col.textHex
+                  : col.swatchHex;
+                return (
+                  <button
+                    key={col.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={isSelected}
+                    data-testid={`colour-${col.id}`}
+                    className={`colour-swatch-btn vertical ${
+                      compactPalette || isCollapsedRail ? 'is-compact' : ''
+                    } ${isSelected ? 'is-selected' : ''}`}
+                    onClick={() => onSelectColour(col)}
+                    title={col.label}
+                    aria-label={col.label}
+                  >
+                    <span
+                      className="colour-circle"
+                      style={{ backgroundColor: displayColor }}
+                    />
+                    {!compactPalette && !isCollapsedRail && (
+                      <span className="colour-name">{col.label}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+      {!isCollapsedRail && (activeTool === 'colour' ||
         activeTool === 'highlighter' ||
         activeTool === 'eraser') && (
         <div className="sidebar-group">
@@ -132,7 +188,7 @@ export const VerticalToolSidebar: React.FC<VerticalToolSidebarProps> = ({
         </div>
       )}
 
-      {activeTool === 'line' && (
+      {!isCollapsedRail && activeTool === 'line' && (
         <div className="sidebar-group">
           <span className="sidebar-group-label">Line width</span>
           <div className="sidebar-text-sizes">
@@ -158,7 +214,7 @@ export const VerticalToolSidebar: React.FC<VerticalToolSidebarProps> = ({
         </div>
       )}
 
-      {(activeTool === 'tick' ||
+      {!isCollapsedRail && (activeTool === 'tick' ||
         activeTool === 'cross' ||
         activeTool === 'circle') && (
         <div className="sidebar-group">
@@ -188,7 +244,7 @@ export const VerticalToolSidebar: React.FC<VerticalToolSidebarProps> = ({
         </div>
       )}
 
-      {(activeTool === 'text' || activeTool === 'letter') && (
+      {!isCollapsedRail && (activeTool === 'text' || activeTool === 'letter') && (
         <div className="sidebar-group">
           <span className="sidebar-group-label">Text size</span>
           <div className="sidebar-text-sizes">
@@ -216,7 +272,7 @@ export const VerticalToolSidebar: React.FC<VerticalToolSidebarProps> = ({
         </div>
       )}
 
-      {activeTool === 'pan' && (
+      {!isCollapsedRail && activeTool === 'pan' && (
         <div className="sidebar-group">
           <span className="sidebar-group-label">Move</span>
           <p className="sidebar-tip">
@@ -224,6 +280,7 @@ export const VerticalToolSidebar: React.FC<VerticalToolSidebarProps> = ({
           </p>
         </div>
       )}
-    </aside>
+      </aside>
+    </div>
   );
 };

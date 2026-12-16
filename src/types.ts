@@ -208,6 +208,10 @@ export interface AppSettings {
   verticalPalette: boolean;
   /** Keep the main student toolbar buttons on a single compact horizontal line */
   singleLineRibbon: boolean;
+  /** Use a compact 1-line colour & size bar (small dots without tall labels) */
+  compactPalette: boolean;
+  /** Collapse the palette bar into a compact pill that expands on hover */
+  collapsiblePalette: boolean;
   /** Enable Ctrl + Mouse Wheel Up/Down over the canvas to Zoom In / Zoom Out */
   ctrlWheelZoom: boolean;
   /** Hold Spacebar to temporarily activate Move (Pan) mode on the canvas */

@@ -83,6 +83,14 @@ function loadSavedSettings(): AppSettings {
         typeof parsed.singleLineRibbon === 'boolean'
           ? parsed.singleLineRibbon
           : DEFAULT_APP_SETTINGS.singleLineRibbon,
+      compactPalette:
+        typeof parsed.compactPalette === 'boolean'
+          ? parsed.compactPalette
+          : DEFAULT_APP_SETTINGS.compactPalette,
+      collapsiblePalette:
+        typeof parsed.collapsiblePalette === 'boolean'
+          ? parsed.collapsiblePalette
+          : DEFAULT_APP_SETTINGS.collapsiblePalette,
       ctrlWheelZoom:
         typeof parsed.ctrlWheelZoom === 'boolean'
           ? parsed.ctrlWheelZoom
@@ -1709,6 +1717,14 @@ export const App: React.FC = () => {
               isExporting={isExporting}
               singleLineRibbon={settings.singleLineRibbon}
               verticalPalette={settings.verticalPalette}
+              compactPalette={settings.compactPalette}
+              collapsiblePalette={settings.collapsiblePalette}
+              onToggleCollapsiblePalette={() =>
+                setSettings((prev) => ({
+                  ...prev,
+                  collapsiblePalette: !prev.collapsiblePalette,
+                }))
+              }
               isStudentFullscreen={isStudentFullscreen}
               onExitStudentFullscreen={handleExitStudentFullscreen}
             />
@@ -1782,6 +1798,14 @@ export const App: React.FC = () => {
                 onChangeStampSize={setLogicalStampSize}
                 logicalTextSize={logicalTextSize}
                 onChangeTextSize={handleChangeTextSize}
+                compactPalette={settings.compactPalette}
+                collapsiblePalette={settings.collapsiblePalette}
+                onToggleCollapsiblePalette={() =>
+                  setSettings((prev) => ({
+                    ...prev,
+                    collapsiblePalette: !prev.collapsiblePalette,
+                  }))
+                }
               />
             )}
 
