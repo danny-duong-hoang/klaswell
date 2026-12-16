@@ -7,6 +7,7 @@ npm-debug.log*
 node_modules
 dist
 dist-ssr
+.vercel
 *.local
 
 # Editor & OS
@@ -15,3 +16,6 @@ dist-ssr
 .idea
 .DS_Store
 Thumbs.db
+
+.vercel
+.env*
