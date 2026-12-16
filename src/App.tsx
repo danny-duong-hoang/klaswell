@@ -3,10 +3,15 @@ import {
   BookOpen,
   ChevronDown,
   ChevronUp,
+  Eye,
+  Lock,
   Maximize,
+  Minimize2,
   Radio,
   Settings2,
   SlidersHorizontal,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { AudioPlayerBar } from './components/AudioPlayerBar';
 import { ConfirmModal } from './components/ConfirmModal';
@@ -351,6 +356,15 @@ export const App: React.FC = () => {
         JSON.stringify(snapshot);
       applyRemotePageSnapshot(pageId, snapshot);
     },
+    onSpotlightBoardsLoaded: (boardKey, spotlightPages) => {
+      if (activeBoardKeyRef.current !== boardKey) return;
+      const nextSyncedMap: Record<string, string> = {};
+      for (const [pid, snap] of Object.entries(spotlightPages)) {
+        nextSyncedMap[`${boardKey}:${pid}`] = JSON.stringify(snap);
+      }
+      lastSyncedJsonRef.current = nextSyncedMap;
+      replaceAllPageSnapshots(spotlightPages);
+    },
     onAssetsUpdated: (updatedRoom) => {
       if (teacherSessionRef.current?.role === 'student') {
         void applyRemoteRoomAssets(updatedRoom, true);
@@ -481,6 +495,28 @@ export const App: React.FC = () => {
         (liveControls.spotlightBoardKey !== null &&
           liveControls.spotlightBoardKey !== liveSession.participantId))
   );
+
+  const isStudentPageLocked = Boolean(
+    liveSession?.role === 'student' && liveControls.pageLock
+  );
+
+  const hideStudentToolbars = Boolean(
+    liveSession?.role === 'student' &&
+      (liveControls.drawingLocked ||
+        (liveControls.spotlightBoardKey !== null &&
+          liveControls.spotlightBoardKey !== liveSession.participantId))
+  );
+
+  const spotlightStudentName = liveControls.spotlightBoardKey
+    ? liveParticipants.find((p) => p.id === liveControls.spotlightBoardKey)?.name ??
+      'Học sinh'
+    : null;
+
+  useEffect(() => {
+    if (!hideStudentToolbars) return;
+    setEditingTextId(null);
+    setSelectedEntity(null);
+  }, [hideStudentToolbars]);
 
   // Switch displayed board snapshots whenever activeBoardKey changes (e.g. Teacher picks a student, or Spotlight toggles)
   useEffect(() => {
@@ -710,6 +746,7 @@ export const App: React.FC = () => {
 
   const handleSelectActivePage = useCallback(
     (nextIndex: number) => {
+      if (isStudentPageLocked) return;
       const clamped = Math.max(0, Math.min(pages.length - 1, nextIndex));
       clearSelectionAndFlush();
       setShowAllToolsOverride(false);
@@ -721,20 +758,21 @@ export const App: React.FC = () => {
         setRightPageIndex(nextRight);
       }
     },
-    [pages.length, isSplitView, clearSelectionAndFlush]
+    [isStudentPageLocked, pages.length, isSplitView, clearSelectionAndFlush]
   );
 
   const handleSelectCompanionPage = useCallback(
     (nextRightIndex: number) => {
+      if (isStudentPageLocked) return;
       const clamped = Math.max(0, Math.min(pages.length - 1, nextRightIndex));
       clearSelectionAndFlush();
       setRightPageIndex(clamped);
     },
-    [pages.length, clearSelectionAndFlush]
+    [isStudentPageLocked, pages.length, clearSelectionAndFlush]
   );
 
   const handleToggleSplitView = useCallback(() => {
-    if (pages.length <= 1) return;
+    if (isStudentPageLocked || pages.length <= 1) return;
     clearSelectionAndFlush();
     setIsSplitView((prev) => {
       const next = !prev;
@@ -752,7 +790,13 @@ export const App: React.FC = () => {
       }
       return next;
     });
-  }, [pages.length, safeLeftIndex, focusedPageIndex, clearSelectionAndFlush]);
+  }, [
+    isStudentPageLocked,
+    pages.length,
+    safeLeftIndex,
+    focusedPageIndex,
+    clearSelectionAndFlush,
+  ]);
 
   const handleChangePageEngine = useCallback(
     (pageId: string, preset: EnginePresetId) => {
@@ -1542,6 +1586,9 @@ export const App: React.FC = () => {
           onToggleLockDrawing={() =>
             sendTeacherControls({ drawingLocked: !liveControls.drawingLocked })
           }
+          onTogglePageLock={() =>
+            sendTeacherControls({ pageLock: !liveControls.pageLock })
+          }
           onToggleFollowTeacher={() =>
             sendTeacherControls({ followTeacher: !liveControls.followTeacher })
           }
@@ -1615,6 +1662,7 @@ export const App: React.FC = () => {
             isSplitView={isSplitView}
             isTeacherModeOpen={isTeacherDrawerOpen}
             isStudentFullscreen={isStudentFullscreen}
+            isPageLocked={isStudentPageLocked}
             pageHasWork={pageHasWork}
             onSelectActivePage={handleSelectActivePage}
             onSelectCompanionPage={handleSelectCompanionPage}
@@ -1624,48 +1672,104 @@ export const App: React.FC = () => {
             onRemovePage={handleRemovePage}
           />
 
-          <StudentToolbar
-            activeTool={effectiveTool}
-            onSelectTool={handleSelectTool}
-            enginePreset={focusedPage.enginePreset}
-            showAllToolsOverride={showAllToolsOverride}
-            onToggleAllToolsOverride={() =>
-              setShowAllToolsOverride((prev) => !prev)
-            }
-            selectedColour={selectedColour}
-            onSelectColour={handleSelectColour}
-            logicalBrushSize={logicalBrushSize}
-            onChangeBrushSize={setLogicalBrushSize}
-            logicalLineWidth={logicalLineWidth}
-            onChangeLineWidth={setLogicalLineWidth}
-            logicalStampSize={logicalStampSize}
-            onChangeStampSize={setLogicalStampSize}
-            logicalTextSize={logicalTextSize}
-            onChangeTextSize={handleChangeTextSize}
-            canUndo={canUndoPage(focusedPage.id)}
-            canRedo={canRedoPage(focusedPage.id)}
-            hasWork={pageHasWork(focusedPage.id)}
-            onUndo={handleUndo}
-            onRedo={handleRedo}
-            onRequestClearAll={() => setShowClearModal(true)}
-            zoomPercent={zoomPercent}
-            canZoomIn={zoomFactor < MAX_ZOOM}
-            canZoomOut={zoomFactor > MIN_ZOOM}
-            onZoomIn={handleZoomIn}
-            onZoomOut={handleZoomOut}
-            onFitScreen={handleFitScreen}
-            totalPages={pages.length}
-            onDownloadPng={handleDownloadCurrentPng}
-            onDownloadPdf={handleDownloadAllPdf}
-            isExporting={isExporting}
-            singleLineRibbon={settings.singleLineRibbon}
-            verticalPalette={settings.verticalPalette}
-            isStudentFullscreen={isStudentFullscreen}
-            onExitStudentFullscreen={handleExitStudentFullscreen}
-          />
+          {!hideStudentToolbars ? (
+            <StudentToolbar
+              activeTool={effectiveTool}
+              onSelectTool={handleSelectTool}
+              enginePreset={focusedPage.enginePreset}
+              showAllToolsOverride={showAllToolsOverride}
+              onToggleAllToolsOverride={() =>
+                setShowAllToolsOverride((prev) => !prev)
+              }
+              selectedColour={selectedColour}
+              onSelectColour={handleSelectColour}
+              logicalBrushSize={logicalBrushSize}
+              onChangeBrushSize={setLogicalBrushSize}
+              logicalLineWidth={logicalLineWidth}
+              onChangeLineWidth={setLogicalLineWidth}
+              logicalStampSize={logicalStampSize}
+              onChangeStampSize={setLogicalStampSize}
+              logicalTextSize={logicalTextSize}
+              onChangeTextSize={handleChangeTextSize}
+              canUndo={canUndoPage(focusedPage.id)}
+              canRedo={canRedoPage(focusedPage.id)}
+              hasWork={pageHasWork(focusedPage.id)}
+              onUndo={handleUndo}
+              onRedo={handleRedo}
+              onRequestClearAll={() => setShowClearModal(true)}
+              zoomPercent={zoomPercent}
+              canZoomIn={zoomFactor < MAX_ZOOM}
+              canZoomOut={zoomFactor > MIN_ZOOM}
+              onZoomIn={handleZoomIn}
+              onZoomOut={handleZoomOut}
+              onFitScreen={handleFitScreen}
+              totalPages={pages.length}
+              onDownloadPng={handleDownloadCurrentPng}
+              onDownloadPdf={handleDownloadAllPdf}
+              isExporting={isExporting}
+              singleLineRibbon={settings.singleLineRibbon}
+              verticalPalette={settings.verticalPalette}
+              isStudentFullscreen={isStudentFullscreen}
+              onExitStudentFullscreen={handleExitStudentFullscreen}
+            />
+          ) : (
+            <div
+              className="student-focus-lock-bar"
+              data-testid="student-focus-lock-bar"
+              role="status"
+            >
+              <div className="student-focus-lock-msg">
+                {liveControls.spotlightBoardKey &&
+                liveControls.spotlightBoardKey !== liveSession?.participantId ? (
+                  <>
+                    <Eye size={16} />
+                    <span>
+                      Đang xem bài làm của bạn:{' '}
+                      <strong>{spotlightStudentName}</strong>
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Lock size={16} />
+                    <span>
+                      Giáo viên đang tạm khóa bảng — Hãy tập trung theo dõi bài
+                      giảng
+                    </span>
+                  </>
+                )}
+              </div>
+
+              <div className="student-focus-lock-actions">
+                {isStudentFullscreen && (
+                  <button
+                    type="button"
+                    className="live-chip-btn"
+                    onClick={handleExitStudentFullscreen}
+                  >
+                    <Minimize2 size={14} />
+                    <span>Thoát Full</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {liveSession?.role === 'student' &&
+            liveControls.spotlightBoardKey === liveSession.participantId && (
+              <div
+                className="student-self-spotlight-strip"
+                data-testid="student-self-spotlight-strip"
+              >
+                <Eye size={15} />
+                <span>
+                  Bài làm của bạn (<strong>{liveSession.name}</strong>) đang được
+                  giáo viên chiếu cho cả lớp xem
+                </span>
+              </div>
+            )}
 
           <div className="workspace-body-row">
-            {settings.verticalPalette && (
+            {settings.verticalPalette && !hideStudentToolbars && (
               <VerticalToolSidebar
                 activeTool={effectiveTool}
                 selectedColour={selectedColour}
@@ -1681,28 +1785,69 @@ export const App: React.FC = () => {
               />
             )}
 
-            <div
-              className={`stages-split-container ${
-                isSplitView && pages.length > 1 ? 'is-split' : 'is-single'
-              }`}
-              data-testid="stages-container"
-            >
-              {leftPage &&
-                renderStagePane(
-                  leftPage,
-                  'left',
-                  isSplitView && pages.length > 1
-                    ? `Page ${safeLeftIndex + 1}`
-                    : undefined
-                )}
-              {isSplitView &&
-                pages.length > 1 &&
-                rightPage &&
-                renderStagePane(
-                  rightPage,
-                  'right',
-                  `Page ${safeRightIndex + 1}`
-                )}
+            <div className="stages-area-wrap">
+              <div
+                className={`stages-split-container ${
+                  isSplitView && pages.length > 1 ? 'is-split' : 'is-single'
+                }`}
+                data-testid="stages-container"
+              >
+                {leftPage &&
+                  renderStagePane(
+                    leftPage,
+                    'left',
+                    isSplitView && pages.length > 1
+                      ? `Page ${safeLeftIndex + 1}`
+                      : undefined
+                  )}
+                {isSplitView &&
+                  pages.length > 1 &&
+                  rightPage &&
+                  renderStagePane(
+                    rightPage,
+                    'right',
+                    `Page ${safeRightIndex + 1}`
+                  )}
+              </div>
+
+              {(zoomFactor !== 1 || hideStudentToolbars) && (
+                <div
+                  className="floating-zoom-pill"
+                  data-testid="floating-zoom-pill"
+                >
+                  <button
+                    type="button"
+                    className="floating-zoom-btn"
+                    onClick={handleZoomOut}
+                    disabled={zoomFactor <= MIN_ZOOM}
+                    title="Zoom out"
+                    aria-label="Zoom out"
+                  >
+                    <ZoomOut size={15} />
+                  </button>
+                  <span className="floating-zoom-value">{zoomPercent}%</span>
+                  <button
+                    type="button"
+                    className="floating-zoom-btn"
+                    onClick={handleZoomIn}
+                    disabled={zoomFactor >= MAX_ZOOM}
+                    title="Zoom in"
+                    aria-label="Zoom in"
+                  >
+                    <ZoomIn size={15} />
+                  </button>
+                  {zoomFactor !== 1 && (
+                    <button
+                      type="button"
+                      className="floating-zoom-fit"
+                      onClick={handleFitScreen}
+                      title="Fit to screen"
+                    >
+                      Fit
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </main>

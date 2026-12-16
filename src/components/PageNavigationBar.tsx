@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Columns2,
+  Lock,
   Square,
   Trash2,
 } from 'lucide-react';
@@ -17,6 +18,7 @@ interface PageNavigationBarProps {
   isSplitView: boolean;
   isTeacherModeOpen: boolean;
   isStudentFullscreen: boolean;
+  isPageLocked?: boolean;
   pageHasWork: (pageId: string) => boolean;
   onSelectActivePage: (index: number) => void;
   onSelectCompanionPage: (index: number) => void;
@@ -33,6 +35,7 @@ export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
   isSplitView,
   isTeacherModeOpen,
   isStudentFullscreen,
+  isPageLocked = false,
   pageHasWork,
   onSelectActivePage,
   onSelectCompanionPage,
@@ -65,7 +68,7 @@ export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
             type="button"
             className="page-step-btn"
             data-testid="btn-prev-page"
-            disabled={activePageIndex <= 0}
+            disabled={isPageLocked || activePageIndex <= 0}
             onClick={() => onSelectActivePage(activePageIndex - 1)}
             title="Previous page"
           >
@@ -74,7 +77,10 @@ export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
           </button>
 
           {/* Custom Flex-Centered Select Pill for Current Page */}
-          <div className="select-pill" data-testid="page-select-pill">
+          <div
+            className={`select-pill ${isPageLocked ? 'is-disabled' : ''}`}
+            data-testid="page-select-pill"
+          >
             <span className="select-pill-text">
               <span>
                 Page {activePageIndex + 1} / {pages.length}
@@ -90,6 +96,7 @@ export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
             <select
               className="select-pill-native"
               data-testid="page-select"
+              disabled={isPageLocked}
               value={activePageIndex}
               onChange={(e) => onSelectActivePage(Number(e.target.value))}
               aria-label="Current page"
@@ -107,7 +114,7 @@ export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
             type="button"
             className="page-step-btn"
             data-testid="btn-next-page"
-            disabled={activePageIndex >= pages.length - 1}
+            disabled={isPageLocked || activePageIndex >= pages.length - 1}
             onClick={() => onSelectActivePage(activePageIndex + 1)}
             title="Next page"
           >
@@ -119,6 +126,7 @@ export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
             type="button"
             className={`split-view-btn ${isSplitView ? 'is-active' : ''}`}
             data-testid="btn-split-view"
+            disabled={isPageLocked}
             onClick={onToggleSplitView}
             title="View two pages side by side"
           >
@@ -130,7 +138,7 @@ export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
             <div className="companion-picker">
               <span className="companion-label">Right page:</span>
               <div
-                className="select-pill compact"
+                className={`select-pill compact ${isPageLocked ? 'is-disabled' : ''}`}
                 data-testid="companion-page-select-pill"
               >
                 <span className="select-pill-text">
@@ -146,6 +154,7 @@ export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
                 <select
                   className="select-pill-native"
                   data-testid="companion-page-select"
+                  disabled={isPageLocked}
                   value={companionPageIndex}
                   onChange={(e) =>
                     onSelectCompanionPage(Number(e.target.value))
@@ -161,6 +170,13 @@ export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
                 </select>
               </div>
             </div>
+          )}
+
+          {isPageLocked && (
+            <span className="page-locked-chip" data-testid="page-locked-badge">
+              <Lock size={13} />
+              <span>Đã khóa chuyển trang</span>
+            </span>
           )}
         </div>
       ) : (

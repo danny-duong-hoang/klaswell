@@ -23,6 +23,7 @@ export interface RoomAudioMeta {
 export interface RoomControls {
   collaborationMode: CollaborationMode;
   drawingLocked: boolean;
+  pageLock: boolean;
   followTeacher: boolean;
   syncAudio: boolean;
   activeLeftIndex: number;
@@ -67,6 +68,7 @@ type RoomMetaRow = {
 const DEFAULT_CONTROLS: RoomControls = {
   collaborationMode: 'individual',
   drawingLocked: false,
+  pageLock: false,
   followTeacher: true,
   syncAudio: true,
   activeLeftIndex: 0,
@@ -1011,6 +1013,10 @@ export class ClassroomRoom extends DurableObject<Env> {
           typeof patch.drawingLocked === 'boolean'
             ? patch.drawingLocked
             : current.drawingLocked,
+        pageLock:
+          typeof patch.pageLock === 'boolean'
+            ? patch.pageLock
+            : current.pageLock,
         followTeacher:
           typeof patch.followTeacher === 'boolean'
             ? patch.followTeacher
@@ -1040,11 +1046,6 @@ export class ClassroomRoom extends DurableObject<Env> {
         JSON.stringify(next)
       );
 
-      this.broadcastAll({
-        type: 'controls_updated',
-        controls: next,
-      });
-
       if (
         next.spotlightBoardKey &&
         next.spotlightBoardKey !== current.spotlightBoardKey
@@ -1056,6 +1057,11 @@ export class ClassroomRoom extends DurableObject<Env> {
           pages: spotlightBoards[next.spotlightBoardKey] ?? {},
         });
       }
+
+      this.broadcastAll({
+        type: 'controls_updated',
+        controls: next,
+      });
       return;
     }
 

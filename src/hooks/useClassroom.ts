@@ -37,6 +37,10 @@ interface UseClassroomCallbacks {
     snapshot: WorkSnapshot;
     senderId: string;
   }) => void;
+  onSpotlightBoardsLoaded?: (
+    boardKey: string,
+    pages: Record<string, WorkSnapshot>
+  ) => void;
   onAssetsUpdated: (room: RoomSummary) => void;
   onControlsUpdated: (controls: RoomControls) => void;
   onAudioSync: (playback: AudioPlaybackState) => void;
@@ -46,6 +50,7 @@ interface UseClassroomCallbacks {
 const DEFAULT_CONTROLS: RoomControls = {
   collaborationMode: 'individual',
   drawingLocked: false,
+  pageLock: false,
   followTeacher: true,
   syncAudio: true,
   activeLeftIndex: 0,
@@ -212,6 +217,7 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
           const boardKey = msg.boardKey as string;
           const pages = (msg.pages as Record<string, WorkSnapshot>) ?? {};
           boardsByKeyRef.current[boardKey] = pages;
+          callbacksRef.current.onSpotlightBoardsLoaded?.(boardKey, pages);
           return;
         }
 

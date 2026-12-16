@@ -159,6 +159,7 @@ export interface RoomAudioMeta {
 export interface RoomControls {
   collaborationMode: CollaborationMode;
   drawingLocked: boolean;
+  pageLock: boolean;
   followTeacher: boolean;
   syncAudio: boolean;
   activeLeftIndex: number;

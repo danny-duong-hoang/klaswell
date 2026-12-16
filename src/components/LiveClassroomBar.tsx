@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
 import {
+  BookLock,
   Check,
   CheckCircle2,
   Copy,
   Eye,
+  EyeOff,
   Lock,
   LogOut,
   MousePointerClick,
@@ -34,6 +36,7 @@ interface LiveClassroomBarProps {
   onSelectBoardKey: (boardKey: string) => void;
   onToggleCollaborationMode: () => void;
   onToggleLockDrawing: () => void;
+  onTogglePageLock: () => void;
   onToggleFollowTeacher: () => void;
   onToggleSyncAudio: () => void;
   onToggleSpotlight: (boardKey: string | null) => void;
@@ -60,6 +63,7 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
   onSelectBoardKey,
   onToggleCollaborationMode,
   onToggleLockDrawing,
+  onTogglePageLock,
   onToggleFollowTeacher,
   onToggleSyncAudio,
   onToggleSpotlight,
@@ -74,6 +78,11 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
   const onlineStudents = students.filter((p) => p.online);
   const selfInfo = students.find((p) => p.id === selfParticipantId);
   const isSubmitted = Boolean(selfInfo?.submittedAt);
+
+  const spotlightStudent = controls.spotlightBoardKey
+    ? students.find((p) => p.id === controls.spotlightBoardKey) ?? null
+    : null;
+  const spotlightName = spotlightStudent?.name || 'Học sinh';
 
   const handleCopyLink = async () => {
     const url = `${window.location.origin}/?room=${roomCode}`;
@@ -151,10 +160,23 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
               }`}
               data-testid="btn-live-lock"
               onClick={onToggleLockDrawing}
-              title="Khóa hoặc mở quyền vẽ/viết của học sinh"
+              title="Khóa quyền vẽ và ẩn thanh công cụ của học sinh"
             >
               {controls.drawingLocked ? <Lock size={14} /> : <Unlock size={14} />}
-              <span>{controls.drawingLocked ? 'Đang khóa HS' : 'Khóa vẽ HS'}</span>
+              <span>{controls.drawingLocked ? 'Đang khóa vẽ HS' : 'Khóa vẽ HS'}</span>
+            </button>
+
+            <button
+              type="button"
+              className={`live-chip-btn ${
+                controls.pageLock ? 'is-warning' : ''
+              }`}
+              data-testid="btn-live-page-lock"
+              onClick={onTogglePageLock}
+              title="Khóa không cho học sinh tự chuyển sang trang khác"
+            >
+              <BookLock size={14} />
+              <span>{controls.pageLock ? 'Đang khóa trang' : 'Khóa trang HS'}</span>
             </button>
 
             <button
@@ -213,24 +235,43 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
         ) : (
           <div className="live-student-status-group">
             {controls.drawingLocked && (
-              <span className="live-status-pill is-warning" data-testid="student-locked-banner">
+              <span
+                className="live-status-pill is-warning"
+                data-testid="student-locked-banner"
+              >
                 <Lock size={13} />
                 <span>Giáo viên đang tạm khóa vẽ</span>
               </span>
             )}
-            {controls.spotlightBoardKey &&
-              controls.spotlightBoardKey !== selfParticipantId && (
-                <span className="live-status-pill is-info">
-                  <Eye size={13} />
-                  <span>Đang xem bài giáo viên chiếu</span>
-                </span>
-              )}
-            {controls.collaborationMode === 'shared' && !controls.spotlightBoardKey && (
-              <span className="live-status-pill is-info">
-                <Users size={13} />
-                <span>Bảng chung cả lớp</span>
+            {controls.pageLock && (
+              <span
+                className="live-status-pill is-warning"
+                data-testid="student-page-locked-banner"
+              >
+                <BookLock size={13} />
+                <span>Đang khóa chuyển trang</span>
               </span>
             )}
+            {controls.spotlightBoardKey && (
+              <span
+                className="live-status-pill is-spotlight"
+                data-testid="student-spotlight-banner"
+              >
+                <Eye size={13} />
+                <span>
+                  {controls.spotlightBoardKey === selfParticipantId
+                    ? `Bài của bạn (${selfName}) đang được chiếu cho cả lớp`
+                    : `Đang xem bài của bạn: ${spotlightName}`}
+                </span>
+              </span>
+            )}
+            {controls.collaborationMode === 'shared' &&
+              !controls.spotlightBoardKey && (
+                <span className="live-status-pill is-info">
+                  <Users size={13} />
+                  <span>Bảng chung cả lớp</span>
+                </span>
+              )}
 
             <button
               type="button"
@@ -257,6 +298,43 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
           <span>Rời lớp</span>
         </button>
       </div>
+
+      {/* Persistent Teacher Spotlight Banner (stays visible even when inspecting another student) */}
+      {role === 'teacher' && controls.spotlightBoardKey && (
+        <div
+          className="teacher-spotlight-banner"
+          data-testid="teacher-spotlight-banner"
+        >
+          <div className="teacher-spotlight-info">
+            <Eye size={15} />
+            <span>
+              Đang chiếu bài của <strong>{spotlightName}</strong> cho cả lớp xem
+            </span>
+          </div>
+          <div className="teacher-spotlight-actions">
+            {activeBoardKey !== controls.spotlightBoardKey && (
+              <button
+                type="button"
+                className="live-chip-btn is-active"
+                data-testid="btn-jump-to-spotlight"
+                onClick={() => onSelectBoardKey(controls.spotlightBoardKey!)}
+              >
+                <Eye size={13} />
+                <span>Xem bài đang chiếu</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="live-chip-btn is-danger"
+              data-testid="btn-stop-spotlight-now"
+              onClick={() => onToggleSpotlight(null)}
+            >
+              <EyeOff size={13} />
+              <span>Tắt chiếu ngay</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Teacher Roster Row: switch between Teacher board & individual student boards */}
       {role === 'teacher' && (
@@ -302,8 +380,8 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
                     <button
                       type="button"
                       className={`roster-chip ${isViewing ? 'is-selected' : ''} ${
-                        st.online ? 'is-online' : 'is-offline'
-                      }`}
+                        isSpotlighted ? 'is-spotlighted' : ''
+                      } ${st.online ? 'is-online' : 'is-offline'}`}
                       data-testid={`roster-student-${st.id}`}
                       onClick={() => onSelectBoardKey(st.id)}
                       title={`Xem & chấm bài của ${st.name}`}
@@ -319,6 +397,9 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
                       </span>
                       {st.submittedAt && (
                         <span className="roster-submitted-tag">Đã nộp</span>
+                      )}
+                      {isSpotlighted && (
+                        <span className="roster-spotlight-tag">Đang chiếu</span>
                       )}
                     </button>
 
@@ -338,8 +419,8 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
                             : 'Chiếu bài học sinh này cho cả lớp xem'
                         }
                       >
-                        <Eye size={13} />
-                        <span>{isSpotlighted ? 'Đang chiếu' : 'Chiếu lớp'}</span>
+                        {isSpotlighted ? <EyeOff size={13} /> : <Eye size={13} />}
+                        <span>{isSpotlighted ? 'Tắt chiếu' : 'Chiếu lớp'}</span>
                       </button>
                     )}
                   </div>
