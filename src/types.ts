@@ -1,0 +1,147 @@
+export type ToolType =
+  | 'colour'
+  | 'highlighter'
+  | 'line'
+  | 'text'
+  | 'letter'
+  | 'tick'
+  | 'cross'
+  | 'circle'
+  | 'eraser'
+  | 'pan';
+
+export type EnginePresetId =
+  | 'all'
+  | 'draw-lines'
+  | 'write-fill'
+  | 'tick-circle'
+  | 'colour-write';
+
+export interface EnginePresetDefinition {
+  id: EnginePresetId;
+  /** Vietnamese title for teacher setup */
+  teacherLabel: string;
+  /** Short badge shown on toolbar */
+  badgeLabel: string;
+  /** Vietnamese hint explaining which exam parts match this engine */
+  examHint: string;
+  /** Ordered subset of tools shown to the student when this engine is active */
+  tools: ToolType[];
+  /** Default active tool when switching to a page using this engine */
+  defaultTool: ToolType;
+}
+
+export interface ColourOption {
+  id: string;
+  label: string;
+  /** Hex colour used for semi-transparent marker strokes */
+  strokeHex: string;
+  /** Opacity used when colouring so original black outlines remain clearly visible */
+  opacity: number;
+  /** Solid hex used for UI swatch button */
+  swatchHex: string;
+  /** Crisp, high-contrast hex used when writing text, lines, or stamps */
+  textHex: string;
+}
+
+export interface Point {
+  /** X coordinate in natural worksheet image pixels [0..naturalWidth] */
+  x: number;
+  /** Y coordinate in natural worksheet image pixels [0..naturalHeight] */
+  y: number;
+}
+
+export interface StrokeItem {
+  id: string;
+  tool: 'colour' | 'highlighter' | 'eraser';
+  color: string;
+  opacity: number;
+  /** Stroke thickness in natural worksheet image pixels */
+  lineWidth: number;
+  points: Point[];
+}
+
+export interface LineItem {
+  id: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  color: string;
+  /** Line thickness in natural worksheet image pixels */
+  strokeWidth: number;
+}
+
+export type StampKind = 'tick' | 'cross' | 'circle';
+
+export interface StampItem {
+  id: string;
+  kind: StampKind;
+  /** Center X in natural worksheet image pixels */
+  cx: number;
+  /** Center Y in natural worksheet image pixels */
+  cy: number;
+  /** Horizontal radius in natural worksheet image pixels */
+  rx: number;
+  /** Vertical radius in natural worksheet image pixels */
+  ry: number;
+  color: string;
+  /** Stroke thickness in natural worksheet image pixels */
+  strokeWidth: number;
+}
+
+export interface TextItem {
+  id: string;
+  /** Left anchor X (or center X if isLetterBox) in natural worksheet image pixels */
+  x: number;
+  /** Top anchor Y in natural worksheet image pixels */
+  y: number;
+  text: string;
+  /** Font size in natural worksheet image pixels */
+  fontSize: number;
+  /** Solid ink colour hex */
+  color: string;
+  /** Single uppercase letter mode for small square answer boxes (Listening Part 3) */
+  isLetterBox?: boolean;
+}
+
+export interface WorkSnapshot {
+  strokes: StrokeItem[];
+  lines: LineItem[];
+  stamps: StampItem[];
+  texts: TextItem[];
+}
+
+export interface WorksheetAsset {
+  name: string;
+  url: string;
+  naturalWidth: number;
+  naturalHeight: number;
+  imageElement: HTMLImageElement;
+}
+
+export interface WorksheetPage extends WorksheetAsset {
+  id: string;
+  /** Original 1-based page number from PDF or upload sequence */
+  sourcePageNumber: number;
+  /** Suggested task engine preset assigned to this page */
+  enginePreset: EnginePresetId;
+}
+
+export interface AudioAsset {
+  name: string;
+  url: string;
+}
+
+export interface AppSettings {
+  /** Place colour palette and brush/text size controls in a vertical sidebar to maximize worksheet height */
+  verticalPalette: boolean;
+  /** Keep the main student toolbar buttons on a single compact horizontal line */
+  singleLineRibbon: boolean;
+  /** Enable Ctrl + Mouse Wheel Up/Down over the canvas to Zoom In / Zoom Out */
+  ctrlWheelZoom: boolean;
+  /** Hold Spacebar to temporarily activate Move (Pan) mode on the canvas */
+  spacebarPan: boolean;
+  /** Hold Shift to lock Line, Highlight, and Colour movement strictly horizontally or vertically */
+  shiftAxisLock: boolean;
+}

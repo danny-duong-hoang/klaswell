@@ -1,0 +1,124 @@
+import { describe, expect, it } from 'vitest';
+import {
+  COLOUR_PALETTE,
+  DEFAULT_APP_SETTINGS,
+  ENGINE_PRESETS,
+  toNaturalSize,
+} from '../constants';
+import {
+  clampPointToWorksheet,
+  clientToNaturalPoint,
+  constrainPointToAxis,
+  getTickPoints,
+} from '../utils/canvasRender';
+
+describe('Listen, Colour & Write core logic', () => {
+  it('defines expected default settings for layout and canvas shortcuts', () => {
+    expect(DEFAULT_APP_SETTINGS).toEqual({
+      verticalPalette: false,
+      singleLineRibbon: false,
+      ctrlWheelZoom: true,
+      spacebarPan: true,
+      shiftAxisLock: true,
+    });
+  });
+
+  it('locks movement strictly horizontally or vertically when Shift axis-lock is active', () => {
+    const anchor = { x: 100, y: 200 };
+
+    // Initial horizontal dominance -> locks to X axis (y stays fixed at 200)
+    const horiz = constrainPointToAxis(anchor, { x: 260, y: 245 }, null);
+    expect(horiz.axis).toBe('x');
+    expect(horiz.point).toEqual({ x: 260, y: 200 });
+
+    // Once locked to X axis, even huge vertical drift keeps y strictly at 200
+    const stayedHoriz = constrainPointToAxis(anchor, { x: 110, y: 480 }, horiz.axis);
+    expect(stayedHoriz.axis).toBe('x');
+    expect(stayedHoriz.point).toEqual({ x: 110, y: 200 });
+
+    // Initial vertical dominance -> locks to Y axis (x stays fixed at 100)
+    const vert = constrainPointToAxis(anchor, { x: 130, y: 390 }, null);
+    expect(vert.axis).toBe('y');
+    expect(vert.point).toEqual({ x: 100, y: 390 });
+
+    // Once locked to Y axis, even huge horizontal drift keeps x strictly at 100
+    const stayedVert = constrainPointToAxis(anchor, { x: 450, y: 215 }, vert.axis);
+    expect(stayedVert.axis).toBe('y');
+    expect(stayedVert.point).toEqual({ x: 100, y: 215 });
+  });
+
+  it('configures all 5 task engine presets with valid default tools', () => {
+    const presetIds = [
+      'all',
+      'draw-lines',
+      'write-fill',
+      'tick-circle',
+      'colour-write',
+    ] as const;
+    for (const id of presetIds) {
+      const preset = ENGINE_PRESETS[id];
+      expect(preset.tools).toContain(preset.defaultTool);
+      expect(preset.tools).toContain('pan');
+    }
+  });
+
+  it('computes checkmark tick polyline points centered around stamp coordinates', () => {
+    const [p1, p2, p3] = getTickPoints({ cx: 200, cy: 300, rx: 20, ry: 20 });
+    expect(p1.x).toBeLessThan(p2.x);
+    expect(p2.x).toBeLessThan(p3.x);
+    expect(p2.y).toBeGreaterThan(p1.y);
+    expect(p3.y).toBeLessThan(p2.y);
+  });
+  it('includes all 10 required colours with semi-transparent opacity', () => {
+    const requiredIds = [
+      'red',
+      'blue',
+      'green',
+      'yellow',
+      'orange',
+      'purple',
+      'pink',
+      'brown',
+      'black',
+      'grey',
+    ];
+    const paletteIds = COLOUR_PALETTE.map((c) => c.id);
+    for (const req of requiredIds) {
+      expect(paletteIds).toContain(req);
+    }
+    for (const col of COLOUR_PALETTE) {
+      expect(col.opacity).toBeGreaterThan(0.35);
+      expect(col.opacity).toBeLessThan(0.65);
+    }
+  });
+
+  it('maps client coordinates accurately to natural worksheet coordinates across zoom levels', () => {
+    const naturalWidth = 1000;
+    const naturalHeight = 1400;
+
+    // At 0.5x zoom (500x700 display box)
+    const rectHalf = { left: 100, top: 80, width: 500, height: 700 };
+    const ptHalf = clientToNaturalPoint(350, 430, rectHalf, naturalWidth, naturalHeight);
+    expect(ptHalf.x).toBeCloseTo(500, 3);
+    expect(ptHalf.y).toBeCloseTo(700, 3);
+
+    // At 2.0x zoom (2000x2800 display box scrolled negatively)
+    const rectDouble = { left: -400, top: -600, width: 2000, height: 2800 };
+    const ptDouble = clientToNaturalPoint(600, 800, rectDouble, naturalWidth, naturalHeight);
+    expect(ptDouble.x).toBeCloseTo(500, 3);
+    expect(ptDouble.y).toBeCloseTo(700, 3);
+  });
+
+  it('clamps out-of-bounds coordinates safely to worksheet edges', () => {
+    expect(clampPointToWorksheet({ x: -25, y: 1900 }, 1000, 1400)).toEqual({
+      x: 0,
+      y: 1400,
+    });
+  });
+
+  it('scales brush and text sizes proportionally to worksheet natural resolution', () => {
+    const lowRes = toNaturalSize(20, 900, 1200);
+    const highRes = toNaturalSize(20, 1800, 2400);
+    expect(highRes).toBeCloseTo(lowRes * 2, 1);
+  });
+});
