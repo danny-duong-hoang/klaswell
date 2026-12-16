@@ -24,6 +24,7 @@ interface LiveClassroomModalProps {
     title: string;
     teacherName: string;
     collaborationMode: CollaborationMode;
+    onCodeReady?: (code: string) => void;
   }) => Promise<{ code: string } | null>;
   onJoinRoom: (params: { code: string; studentName: string }) => Promise<boolean>;
   onClose: () => void;
@@ -92,9 +93,12 @@ export const LiveClassroomModal: React.FC<LiveClassroomModalProps> = ({
       title: title.trim() || 'Phòng học Klaswell',
       teacherName: teacherName.trim() || 'Giáo viên',
       collaborationMode,
+      onCodeReady: (code) => setCreatedCode(code),
     });
     if (res?.code) {
       setCreatedCode(res.code);
+    } else {
+      setCreatedCode(null);
     }
   };
 
@@ -139,6 +143,7 @@ export const LiveClassroomModal: React.FC<LiveClassroomModalProps> = ({
             type="button"
             className="modal-close-btn"
             onClick={onClose}
+            disabled={isBusy}
             aria-label="Đóng"
           >
             <X size={18} />
@@ -187,7 +192,9 @@ export const LiveClassroomModal: React.FC<LiveClassroomModalProps> = ({
 
         {createdCode ? (
           <div className="live-created-panel" data-testid="live-room-created">
-            <div className="live-created-badge">Phòng học đã sẵn sàng</div>
+            <div className="live-created-badge">
+              {isBusy ? 'Đang đồng bộ tài liệu...' : 'Phòng học đã sẵn sàng'}
+            </div>
             <div className="live-code-box">
               <span className="live-code-label">Mã lớp học</span>
               <strong className="live-code-value" data-testid="created-room-code">
@@ -224,9 +231,10 @@ export const LiveClassroomModal: React.FC<LiveClassroomModalProps> = ({
                 type="button"
                 className="modal-btn is-primary"
                 data-testid="btn-start-teaching"
+                disabled={isBusy}
                 onClick={onClose}
               >
-                Bắt đầu dạy ngay
+                {isBusy ? 'Đang đồng bộ đề & audio...' : 'Bắt đầu dạy ngay'}
               </button>
             </div>
           </div>

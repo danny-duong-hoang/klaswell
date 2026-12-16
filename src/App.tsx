@@ -55,11 +55,13 @@ import { loadAudioFile, loadWorksheetFiles } from './utils/fileLoaders';
 import {
   buildRoomAudioUrl,
   createLiveRoom,
+  deleteLiveRoom,
   deleteRoomAudio,
   getSavedStudentIdentity,
   getTeacherTokenForRoom,
   joinLiveRoom,
   loadRemoteRoomPages,
+  removeTeacherTokenForRoom,
   saveStudentIdentity,
   saveTeacherTokenForRoom,
   uploadRoomAudio,
@@ -163,6 +165,8 @@ export const App: React.FC = () => {
   const [liveBusy, setLiveBusy] = useState<boolean>(false);
   const [liveBusyStatus, setLiveBusyStatus] = useState<string | null>(null);
   const [liveModalError, setLiveModalError] = useState<string | null>(null);
+  const [showCloseRoomModal, setShowCloseRoomModal] = useState<boolean>(false);
+  const [isClosingLiveRoom, setIsClosingLiveRoom] = useState<boolean>(false);
   const [teacherViewedBoardKey, setTeacherViewedBoardKey] =
     useState<string>('teacher');
   const [isLaserMode, setIsLaserMode] = useState<boolean>(false);
@@ -391,6 +395,17 @@ export const App: React.FC = () => {
     onActionRejected: (reason) => {
       setLiveNotice(reason);
       window.setTimeout(() => setLiveNotice(null), 2600);
+    },
+    onRoomClosed: () => {
+      setIsLaserMode(false);
+      setTeacherLocalLaser({ active: false, pageId: null, x: 0, y: 0 });
+      setHasLocalUnsyncedAssets(false);
+      teacherSessionRef.current = null;
+      const nextUrl = new URL(window.location.href);
+      if (nextUrl.searchParams.has('room')) {
+        nextUrl.searchParams.delete('room');
+        window.history.replaceState({}, '', nextUrl.toString());
+      }
     },
   });
 
@@ -1212,29 +1227,45 @@ export const App: React.FC = () => {
       title: string;
       teacherName: string;
       collaborationMode: CollaborationMode;
+      onCodeReady?: (code: string) => void;
     }): Promise<{ code: string } | null> => {
       setLiveModalError(null);
       setLiveBusy(true);
       setLiveBusyStatus('Đang tạo phòng học...');
+      let createdRoom: { code: string; teacherToken: string } | null = null;
       try {
-        const created = await createLiveRoom(params);
+        const created = await createLiveRoom({
+          title: params.title,
+          teacherName: params.teacherName,
+          collaborationMode: params.collaborationMode,
+        });
+        createdRoom = { code: created.code, teacherToken: created.teacherToken };
         saveTeacherTokenForRoom(created.code, created.teacherToken);
+        params.onCodeReady?.(created.code);
 
+        const uploadTasks: Promise<unknown>[] = [];
         if (pages.length > 0) {
-          await uploadRoomPages(
-            created.code,
-            created.teacherToken,
-            pages,
-            (msg) => setLiveBusyStatus(msg)
+          uploadTasks.push(
+            uploadRoomPages(
+              created.code,
+              created.teacherToken,
+              pages,
+              (msg) => setLiveBusyStatus(msg)
+            )
           );
         }
         if (audio) {
-          await uploadRoomAudio(
-            created.code,
-            created.teacherToken,
-            audio,
-            (msg) => setLiveBusyStatus(msg)
+          uploadTasks.push(
+            uploadRoomAudio(
+              created.code,
+              created.teacherToken,
+              audio,
+              (msg) => setLiveBusyStatus(msg)
+            )
           );
+        }
+        if (uploadTasks.length > 0) {
+          await Promise.all(uploadTasks);
         }
 
         const initialBoardKey =
@@ -1256,6 +1287,12 @@ export const App: React.FC = () => {
 
         return { code: created.code };
       } catch (err) {
+        if (createdRoom) {
+          removeTeacherTokenForRoom(createdRoom.code);
+          void deleteLiveRoom(createdRoom.code, createdRoom.teacherToken).catch(
+            () => {}
+          );
+        }
         setLiveModalError(
           err instanceof Error
             ? err.message
@@ -1321,21 +1358,23 @@ export const App: React.FC = () => {
     }
     setIsSyncingAssets(true);
     try {
+      const syncTasks: Promise<unknown>[] = [];
       if (pages.length > 0) {
-        await uploadRoomPages(
-          liveSession.code,
-          liveSession.teacherToken,
-          pages
+        syncTasks.push(
+          uploadRoomPages(liveSession.code, liveSession.teacherToken, pages)
         );
       }
       if (audio?.blob) {
-        await uploadRoomAudio(
-          liveSession.code,
-          liveSession.teacherToken,
-          audio
+        syncTasks.push(
+          uploadRoomAudio(liveSession.code, liveSession.teacherToken, audio)
         );
       } else if (!audio && liveRoom?.audio) {
-        await deleteRoomAudio(liveSession.code, liveSession.teacherToken);
+        syncTasks.push(
+          deleteRoomAudio(liveSession.code, liveSession.teacherToken)
+        );
+      }
+      if (syncTasks.length > 0) {
+        await Promise.all(syncTasks);
       }
       setHasLocalUnsyncedAssets(false);
       setLiveNotice('Đã cập nhật đề và audio mới lên lớp!');
@@ -1364,6 +1403,37 @@ export const App: React.FC = () => {
       window.history.replaceState({}, '', nextUrl.toString());
     }
   }, [disconnectLiveRoom]);
+
+  const handleConfirmDeleteLiveRoom = useCallback(async () => {
+    if (isClosingLiveRoom || !liveSession || liveSession.role !== 'teacher') {
+      setShowCloseRoomModal(false);
+      return;
+    }
+    const token =
+      liveSession.teacherToken || getTeacherTokenForRoom(liveSession.code);
+    if (!token) {
+      setShowCloseRoomModal(false);
+      handleLeaveLiveRoom();
+      return;
+    }
+    setIsClosingLiveRoom(true);
+    try {
+      await deleteLiveRoom(liveSession.code, token);
+      removeTeacherTokenForRoom(liveSession.code);
+      setShowCloseRoomModal(false);
+      handleLeaveLiveRoom();
+      setLiveNotice('Đã đóng và xóa vĩnh viễn lớp học khỏi máy chủ.');
+      window.setTimeout(() => setLiveNotice(null), 3200);
+    } catch (err) {
+      setShowCloseRoomModal(false);
+      setLiveNotice(
+        err instanceof Error ? err.message : 'Không thể đóng lớp học lúc này.'
+      );
+      window.setTimeout(() => setLiveNotice(null), 3200);
+    } finally {
+      setIsClosingLiveRoom(false);
+    }
+  }, [isClosingLiveRoom, liveSession, handleLeaveLiveRoom]);
 
   const handleLaserMove = useCallback(
     (state: { active: boolean; pageId: string; x: number; y: number }) => {
@@ -1619,6 +1689,12 @@ export const App: React.FC = () => {
           onPushAssetsToRoom={() => void handlePushAssetsToRoom()}
           onSubmitWork={(submitted) => sendStudentStatus({ submitted })}
           onLeaveRoom={handleLeaveLiveRoom}
+          onCloseAndDeleteRoom={
+            liveSession.role === 'teacher'
+              ? () => setShowCloseRoomModal(true)
+              : undefined
+          }
+          isClosingRoom={isClosingLiveRoom}
         />
       )}
 
@@ -1937,6 +2013,23 @@ export const App: React.FC = () => {
           }
         }}
         onCancel={() => setPendingUploadRequest(null)}
+      />
+
+      {/* Close & Delete Live Classroom Confirmation Modal */}
+      <ConfirmModal
+        isOpen={showCloseRoomModal}
+        title={`Đóng & xóa lớp học ${liveSession?.code ?? ''}?`}
+        description="Toàn bộ học sinh sẽ bị ngắt kết nối và toàn bộ đề bài, audio, bài làm của lớp này trên máy chủ sẽ bị xóa vĩnh viễn."
+        confirmLabel={isClosingLiveRoom ? 'Đang xóa...' : 'Đóng & xóa lớp'}
+        cancelLabel="Hủy"
+        onConfirm={() => {
+          void handleConfirmDeleteLiveRoom();
+        }}
+        onCancel={() => {
+          if (!isClosingLiveRoom) {
+            setShowCloseRoomModal(false);
+          }
+        }}
       />
     </div>
   );

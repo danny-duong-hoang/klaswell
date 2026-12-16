@@ -11,6 +11,7 @@ import {
   MousePointerClick,
   RefreshCw,
   Send,
+  Trash2,
   Unlock,
   UploadCloud,
   Users,
@@ -44,6 +45,8 @@ interface LiveClassroomBarProps {
   onPushAssetsToRoom: () => void;
   onSubmitWork: (submitted: boolean) => void;
   onLeaveRoom: () => void;
+  onCloseAndDeleteRoom?: () => void;
+  isClosingRoom?: boolean;
 }
 
 export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
@@ -71,6 +74,8 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
   onPushAssetsToRoom,
   onSubmitWork,
   onLeaveRoom,
+  onCloseAndDeleteRoom,
+  isClosingRoom = false,
 }) => {
   const [copied, setCopied] = useState(false);
 
@@ -292,11 +297,25 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
           className="live-chip-btn is-leave"
           data-testid="btn-live-leave"
           onClick={onLeaveRoom}
-          title="Rời phòng học Live"
+          title="Rời phòng học Live (phòng vẫn giữ tạm 24 giờ để mở lại)"
         >
           <LogOut size={14} />
           <span>Rời lớp</span>
         </button>
+
+        {role === 'teacher' && onCloseAndDeleteRoom && (
+          <button
+            type="button"
+            className="live-chip-btn is-danger"
+            data-testid="btn-live-delete-room"
+            onClick={onCloseAndDeleteRoom}
+            disabled={isClosingRoom}
+            title="Đóng lớp học ngay và xóa toàn bộ dữ liệu lớp trên máy chủ"
+          >
+            <Trash2 size={14} />
+            <span>{isClosingRoom ? 'Đang xóa...' : 'Đóng & xóa lớp học'}</span>
+          </button>
+        )}
       </div>
 
       {/* Persistent Teacher Spotlight Banner (stays visible even when inspecting another student) */}

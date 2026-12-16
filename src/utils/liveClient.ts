@@ -66,6 +66,18 @@ export function getTeacherTokenForRoom(code: string): string | null {
   }
 }
 
+export function removeTeacherTokenForRoom(code: string): void {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_TEACHER_TOKENS_KEY);
+    if (!raw) return;
+    const map = JSON.parse(raw) as Record<string, string>;
+    delete map[code.toUpperCase()];
+    window.localStorage.setItem(STORAGE_TEACHER_TOKENS_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function saveStudentIdentity(
   code: string,
   participantId: string,
@@ -117,6 +129,39 @@ function requireBaseUrl(): string {
     );
   }
   return base;
+}
+
+export async function deleteLiveRoom(
+  code: string,
+  teacherToken: string
+): Promise<void> {
+  const base = requireBaseUrl();
+  const cleanCode = encodeURIComponent(code.trim().toUpperCase());
+  const res = await fetch(`${base}/api/rooms/${cleanCode}`, {
+    method: 'DELETE',
+    headers: {
+      'X-Teacher-Token': teacherToken,
+    },
+  });
+  await parseJsonOrThrow<{ ok: boolean }>(res);
+}
+
+async function runWithConcurrency<T>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<void>
+): Promise<void> {
+  let cursor = 0;
+  const workerCount = Math.max(1, Math.min(concurrency, items.length));
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (cursor < items.length) {
+        const idx = cursor;
+        cursor += 1;
+        await worker(items[idx], idx);
+      }
+    })
+  );
 }
 
 export async function createLiveRoom(params: {
@@ -196,9 +241,10 @@ export async function uploadRoomPages(
   const base = requireBaseUrl();
   const cleanCode = encodeURIComponent(code.trim().toUpperCase());
 
-  for (let i = 0; i < pages.length; i++) {
-    const page = pages[i];
-    onProgress?.(`Đang đồng bộ trang đề ${i + 1} / ${pages.length}...`);
+  let uploadedCount = 0;
+  onProgress?.(`Đang đồng bộ ${pages.length} trang đề...`);
+
+  await runWithConcurrency(pages, 4, async (page, i) => {
     const { blob, contentType } = await serializePageToImageBlob(page);
 
     const qs = new URLSearchParams({
@@ -222,7 +268,9 @@ export async function uploadRoomPages(
       }
     );
     await parseJsonOrThrow(res);
-  }
+    uploadedCount += 1;
+    onProgress?.(`Đang đồng bộ trang đề (${uploadedCount}/${pages.length})...`);
+  });
 
   const enginePresets: Record<string, string> = {};
   for (const p of pages) {
@@ -262,13 +310,9 @@ export async function uploadRoomAudio(
 
   const totalChunks = Math.max(1, Math.ceil(blob.size / AUDIO_CHUNK_SIZE));
   const contentType = blob.type || 'audio/mpeg';
+  let uploadedChunks = 0;
 
-  for (let idx = 0; idx < totalChunks; idx++) {
-    onProgress?.(
-      totalChunks > 1
-        ? `Đang tải file audio (${idx + 1}/${totalChunks})...`
-        : 'Đang tải file audio lên phòng học...'
-    );
+  const uploadChunk = async (idx: number) => {
     const slice = blob.slice(
       idx * AUDIO_CHUNK_SIZE,
       Math.min(blob.size, (idx + 1) * AUDIO_CHUNK_SIZE)
@@ -288,6 +332,34 @@ export async function uploadRoomAudio(
       body: slice,
     });
     await parseJsonOrThrow(res);
+    uploadedChunks += 1;
+    onProgress?.(
+      totalChunks > 1
+        ? `Đang tải file audio (${uploadedChunks}/${totalChunks})...`
+        : 'Đang tải file audio lên phòng học...'
+    );
+  };
+
+  onProgress?.(
+    totalChunks > 1
+      ? `Đang tải file audio (0/${totalChunks})...`
+      : 'Đang tải file audio lên phòng học...'
+  );
+
+  // Upload chunk 0 first so the Worker clears any prior chunks cleanly before concurrent middle chunks,
+  // and upload the final chunk last so audio_meta + assets_updated commit after all chunks exist.
+  await uploadChunk(0);
+  if (totalChunks > 2) {
+    const middleIndices = Array.from(
+      { length: totalChunks - 2 },
+      (_, offset) => offset + 1
+    );
+    await runWithConcurrency(middleIndices, 3, async (chunkIdx) => {
+      await uploadChunk(chunkIdx);
+    });
+  }
+  if (totalChunks > 1) {
+    await uploadChunk(totalChunks - 1);
   }
 }
 

@@ -83,7 +83,7 @@ const DEFAULT_AUDIO_PLAYBACK: AudioPlaybackState = {
   updatedAt: 0,
 };
 
-const ROOM_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days inactivity cleanup
+const ROOM_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours inactivity cleanup
 const MAX_PAGE_BYTES = 7_500_000; // Under 8 MB SQLite row limit
 const MAX_CHUNK_BYTES = 4_500_000;
 
@@ -165,74 +165,90 @@ export class ClassroomRoom extends DurableObject<Env> {
     super(ctx, env);
     this.sql = ctx.storage.sql;
     ctx.blockConcurrencyWhile(async () => {
-      this.sql.exec(`
-        CREATE TABLE IF NOT EXISTS room_meta (
-          id INTEGER PRIMARY KEY CHECK (id = 1),
-          code TEXT NOT NULL,
-          title TEXT NOT NULL,
-          teacher_name TEXT NOT NULL,
-          teacher_token_hash TEXT NOT NULL,
-          assets_version INTEGER NOT NULL DEFAULT 1,
-          controls_json TEXT NOT NULL,
-          audio_playback_json TEXT NOT NULL,
-          created_at INTEGER NOT NULL
-        );
-
-        CREATE TABLE IF NOT EXISTS pages (
-          id TEXT PRIMARY KEY,
-          name TEXT NOT NULL,
-          natural_width INTEGER NOT NULL,
-          natural_height INTEGER NOT NULL,
-          source_page_number INTEGER NOT NULL,
-          engine_preset TEXT NOT NULL,
-          content_type TEXT NOT NULL,
-          sort_order INTEGER NOT NULL,
-          image_data BLOB NOT NULL
-        );
-
-        CREATE TABLE IF NOT EXISTS audio_meta (
-          id INTEGER PRIMARY KEY CHECK (id = 1),
-          name TEXT NOT NULL,
-          content_type TEXT NOT NULL,
-          total_bytes INTEGER NOT NULL,
-          chunk_count INTEGER NOT NULL
-        );
-
-        CREATE TABLE IF NOT EXISTS audio_chunks (
-          chunk_index INTEGER PRIMARY KEY,
-          data BLOB NOT NULL
-        );
-
-        CREATE TABLE IF NOT EXISTS participants (
-          id TEXT PRIMARY KEY,
-          name TEXT NOT NULL,
-          role TEXT NOT NULL,
-          current_page_index INTEGER NOT NULL DEFAULT 0,
-          submitted_at INTEGER,
-          updated_at INTEGER NOT NULL
-        );
-
-        CREATE TABLE IF NOT EXISTS boards (
-          board_key TEXT NOT NULL,
-          page_id TEXT NOT NULL,
-          snapshot_json TEXT NOT NULL,
-          updated_at INTEGER NOT NULL,
-          PRIMARY KEY (board_key, page_id)
-        );
-      `);
+      this.ensureSchema();
     });
   }
 
-  async alarm(): Promise<void> {
-    // Clean up expired classroom data after inactivity TTL
+  private ensureSchema(): void {
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS room_meta (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        code TEXT NOT NULL,
+        title TEXT NOT NULL,
+        teacher_name TEXT NOT NULL,
+        teacher_token_hash TEXT NOT NULL,
+        assets_version INTEGER NOT NULL DEFAULT 1,
+        controls_json TEXT NOT NULL,
+        audio_playback_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS pages (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        natural_width INTEGER NOT NULL,
+        natural_height INTEGER NOT NULL,
+        source_page_number INTEGER NOT NULL,
+        engine_preset TEXT NOT NULL,
+        content_type TEXT NOT NULL,
+        sort_order INTEGER NOT NULL,
+        image_data BLOB NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS audio_meta (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        name TEXT NOT NULL,
+        content_type TEXT NOT NULL,
+        total_bytes INTEGER NOT NULL,
+        chunk_count INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS audio_chunks (
+        chunk_index INTEGER PRIMARY KEY,
+        data BLOB NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS participants (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        role TEXT NOT NULL,
+        current_page_index INTEGER NOT NULL DEFAULT 0,
+        submitted_at INTEGER,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS boards (
+        board_key TEXT NOT NULL,
+        page_id TEXT NOT NULL,
+        snapshot_json TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (board_key, page_id)
+      );
+    `);
+  }
+
+  private async destroyRoomStorage(
+    closeReason: string,
+    notifyPayload?: unknown
+  ): Promise<void> {
+    const encoded = notifyPayload ? JSON.stringify(notifyPayload) : null;
     for (const ws of this.ctx.getWebSockets()) {
       try {
-        ws.close(1000, 'Room expired');
+        if (encoded) {
+          ws.send(encoded);
+        }
+        ws.close(1000, closeReason);
       } catch {
         // Ignore already-closed sockets
       }
     }
+    await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
+  }
+
+  async alarm(): Promise<void> {
+    // Clean up expired classroom data after inactivity TTL
+    await this.destroyRoomStorage('Room expired');
   }
 
   private async touchExpiry(): Promise<void> {
@@ -240,10 +256,14 @@ export class ClassroomRoom extends DurableObject<Env> {
   }
 
   private getRoomMeta(): RoomMetaRow | null {
-    const rows = this.sql
-      .exec<RoomMetaRow>('SELECT * FROM room_meta WHERE id = 1')
-      .toArray();
-    return rows[0] ?? null;
+    try {
+      const rows = this.sql
+        .exec<RoomMetaRow>('SELECT * FROM room_meta WHERE id = 1')
+        .toArray();
+      return rows[0] ?? null;
+    } catch {
+      return null;
+    }
   }
 
   private async verifyTeacherToken(
@@ -447,6 +467,7 @@ export class ClassroomRoom extends DurableObject<Env> {
     teacherToken: string;
     collaborationMode?: CollaborationMode;
   }) {
+    this.ensureSchema();
     const tokenHash = await sha256Hex(params.teacherToken);
     const controls: RoomControls = {
       ...DEFAULT_CONTROLS,
@@ -571,6 +592,22 @@ export class ClassroomRoom extends DurableObject<Env> {
       this.broadcastPresence();
 
       return new Response(null, { status: 101, webSocket: client });
+    }
+
+    // DELETE /api/rooms/:code (teacher immediately closes and purges the classroom)
+    if (request.method === 'DELETE' && /^\/api\/rooms\/[A-Z0-9]+$/i.test(pathname)) {
+      const ok = await this.verifyTeacherToken(
+        meta,
+        request.headers.get('X-Teacher-Token')
+      );
+      if (!ok) {
+        return errorResponse('Chỉ giáo viên mới có quyền đóng và xóa lớp học.', 403);
+      }
+      await this.destroyRoomStorage('Room closed by teacher', {
+        type: 'room_closed',
+        reason: 'Giáo viên đã đóng và xóa lớp học.',
+      });
+      return jsonResponse({ ok: true });
     }
 
     // GET /api/rooms/:code

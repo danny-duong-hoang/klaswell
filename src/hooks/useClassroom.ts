@@ -45,6 +45,7 @@ interface UseClassroomCallbacks {
   onControlsUpdated: (controls: RoomControls) => void;
   onAudioSync: (playback: AudioPlaybackState) => void;
   onActionRejected?: (reason: string) => void;
+  onRoomClosed?: (reason: string) => void;
 }
 
 const DEFAULT_CONTROLS: RoomControls = {
@@ -267,6 +268,23 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
         if (msgType === 'action_rejected') {
           const reason = (msg.reason as string) || 'Thao tác tạm thời bị khóa.';
           callbacksRef.current.onActionRejected?.(reason);
+          return;
+        }
+
+        if (msgType === 'room_closed') {
+          const reason =
+            (msg.reason as string) || 'Giáo viên đã đóng và xóa lớp học.';
+          manualDisconnectRef.current = true;
+          clearTimers();
+          boardsByKeyRef.current = {};
+          setRoom(null);
+          setParticipants([]);
+          setControls(DEFAULT_CONTROLS);
+          setLaserPointer({ active: false, pageId: null, x: 0, y: 0 });
+          setSession(null);
+          setConnectionStatus('disconnected');
+          setLiveError(reason);
+          callbacksRef.current.onRoomClosed?.(reason);
         }
       };
 
@@ -282,9 +300,24 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
           pingTimerRef.current = null;
         }
         if (cancelled || manualDisconnectRef.current) return;
-        if (ev.code === 1000 && ev.reason === 'Room expired') {
-          setLiveError('Phòng học đã hết hạn.');
+        if (
+          ev.code === 1000 &&
+          (ev.reason === 'Room expired' || ev.reason === 'Room closed by teacher')
+        ) {
+          const reason =
+            ev.reason === 'Room closed by teacher'
+              ? 'Giáo viên đã đóng và xóa lớp học.'
+              : 'Phòng học đã hết hạn.';
+          manualDisconnectRef.current = true;
+          boardsByKeyRef.current = {};
+          setRoom(null);
+          setParticipants([]);
+          setControls(DEFAULT_CONTROLS);
+          setLaserPointer({ active: false, pageId: null, x: 0, y: 0 });
+          setSession(null);
+          setLiveError(reason);
           setConnectionStatus('disconnected');
+          callbacksRef.current.onRoomClosed?.(reason);
           return;
         }
         attempt += 1;
