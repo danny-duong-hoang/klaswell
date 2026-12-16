@@ -1561,8 +1561,8 @@ export const App: React.FC = () => {
         )
       )}
 
-      {/* Live Classroom Bar */}
-      {liveSession && !isStudentFullscreen && (
+      {/* Live Classroom Bar (always visible for Teacher even in Fullscreen) */}
+      {liveSession && (!isStudentFullscreen || liveSession.role === 'teacher') && (
         <LiveClassroomBar
           roomCode={liveSession.code}
           roomTitle={liveRoom?.title || 'Lớp học Klaswell'}
