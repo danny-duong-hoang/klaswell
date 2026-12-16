@@ -4,11 +4,14 @@ import {
   ChevronDown,
   ChevronUp,
   Maximize,
+  Radio,
   Settings2,
   SlidersHorizontal,
 } from 'lucide-react';
 import { AudioPlayerBar } from './components/AudioPlayerBar';
 import { ConfirmModal } from './components/ConfirmModal';
+import { LiveClassroomBar } from './components/LiveClassroomBar';
+import { LiveClassroomModal } from './components/LiveClassroomModal';
 import { PageNavigationBar } from './components/PageNavigationBar';
 import { SettingsModal } from './components/SettingsModal';
 import { StudentToolbar } from './components/StudentToolbar';
@@ -26,12 +29,16 @@ import {
   ZOOM_STEP,
   toNaturalSize,
 } from './constants';
+import { useClassroom } from './hooks/useClassroom';
 import { useWorkHistory } from './hooks/useWorkHistory';
 import type {
   AppSettings,
   AudioAsset,
+  CollaborationMode,
   ColourOption,
   EnginePresetId,
+  LaserPointerState,
+  RoomSummary,
   ToolType,
   WorksheetPage,
 } from './types';
@@ -40,6 +47,19 @@ import {
   exportWorksheetToPngBlob,
 } from './utils/canvasRender';
 import { loadAudioFile, loadWorksheetFiles } from './utils/fileLoaders';
+import {
+  buildRoomAudioUrl,
+  createLiveRoom,
+  deleteRoomAudio,
+  getSavedStudentIdentity,
+  getTeacherTokenForRoom,
+  joinLiveRoom,
+  loadRemoteRoomPages,
+  saveStudentIdentity,
+  saveTeacherTokenForRoom,
+  uploadRoomAudio,
+  uploadRoomPages,
+} from './utils/liveClient';
 import './App.css';
 
 function loadSavedSettings(): AppSettings {
@@ -123,11 +143,43 @@ export const App: React.FC = () => {
   } | null>(null);
   const [isExporting, setIsExporting] = useState<boolean>(false);
 
+  // Live Classroom states
+  const [showLiveModal, setShowLiveModal] = useState<boolean>(false);
+  const [liveModalTab, setLiveModalTab] = useState<'create' | 'join'>('create');
+  const [initialJoinCode, setInitialJoinCode] = useState<string>('');
+  const [liveBusy, setLiveBusy] = useState<boolean>(false);
+  const [liveBusyStatus, setLiveBusyStatus] = useState<string | null>(null);
+  const [liveModalError, setLiveModalError] = useState<string | null>(null);
+  const [teacherViewedBoardKey, setTeacherViewedBoardKey] =
+    useState<string>('teacher');
+  const [isLaserMode, setIsLaserMode] = useState<boolean>(false);
+  const [teacherLocalLaser, setTeacherLocalLaser] = useState<LaserPointerState>({
+    active: false,
+    pageId: null,
+    x: 0,
+    y: 0,
+  });
+  const [hasLocalUnsyncedAssets, setHasLocalUnsyncedAssets] =
+    useState<boolean>(false);
+  const [isSyncingAssets, setIsSyncingAssets] = useState<boolean>(false);
+  const [liveNotice, setLiveNotice] = useState<string | null>(null);
+
+  const lastSyncedJsonRef = useRef<Record<string, string>>({});
+  const lastLoadedAssetsVersionRef = useRef<number>(0);
+  const lastLaserSentAtRef = useRef<number>(0);
+  const boardSyncTimersRef = useRef<Record<string, number>>({});
+  const prevActiveBoardKeyRef = useRef<string>('local');
+  const teacherSessionRef = useRef<{
+    role: 'teacher' | 'student';
+    participantId: string;
+  } | null>(null);
+
   // Track object URLs for cleanup on unmount
   const pageUrlsRef = useRef<string[]>([]);
   const audioUrlRef = useRef<string | null>(null);
 
   const {
+    historiesByPage,
     getPageSnapshot,
     canUndoPage,
     canRedoPage,
@@ -152,7 +204,173 @@ export const App: React.FC = () => {
     redoPage,
     clearPage,
     resetAllPages,
+    replaceAllPageSnapshots,
+    applyRemotePageSnapshot,
   } = useWorkHistory();
+
+  const applyRemoteRoomAssets = useCallback(
+    async (remoteRoom: RoomSummary, forceReloadPages: boolean) => {
+      if (
+        !forceReloadPages &&
+        remoteRoom.assetsVersion === lastLoadedAssetsVersionRef.current
+      ) {
+        return;
+      }
+      lastLoadedAssetsVersionRef.current = remoteRoom.assetsVersion;
+
+      if (remoteRoom.pages.length > 0) {
+        try {
+          setLoadingStatus('Đang tải tài liệu lớp học...');
+          const loadedPages = await loadRemoteRoomPages(
+            remoteRoom.code,
+            remoteRoom.pages,
+            remoteRoom.assetsVersion
+          );
+          for (const u of pageUrlsRef.current) {
+            URL.revokeObjectURL(u);
+          }
+          pageUrlsRef.current = [];
+          setPages(loadedPages);
+          setLeftPageIndex((prev) =>
+            Math.min(prev, Math.max(0, loadedPages.length - 1))
+          );
+          setRightPageIndex((prev) =>
+            loadedPages.length > 1
+              ? Math.min(prev, loadedPages.length - 1)
+              : 0
+          );
+        } catch (err) {
+          setUploadError(
+            err instanceof Error
+              ? err.message
+              : 'Không thể tải trang đề từ phòng học.'
+          );
+        } finally {
+          setLoadingStatus(null);
+        }
+      }
+
+      if (remoteRoom.audio) {
+        const audioUrl = buildRoomAudioUrl(
+          remoteRoom.code,
+          remoteRoom.assetsVersion
+        );
+        setAudio((prev) => {
+          if (prev?.blob && prev.name === remoteRoom.audio?.name) {
+            return prev;
+          }
+          if (audioUrlRef.current) {
+            URL.revokeObjectURL(audioUrlRef.current);
+            audioUrlRef.current = null;
+          }
+          return {
+            name: remoteRoom.audio!.name,
+            url: audioUrl,
+          };
+        });
+      } else if (teacherSessionRef.current?.role === 'student') {
+        if (audioUrlRef.current) {
+          URL.revokeObjectURL(audioUrlRef.current);
+          audioUrlRef.current = null;
+        }
+        setAudio(null);
+      }
+    },
+    []
+  );
+
+  const activeBoardKeyRef = useRef<string>('local');
+
+  const {
+    session: liveSession,
+    connectionStatus: liveConnectionStatus,
+    room: liveRoom,
+    participants: liveParticipants,
+    controls: liveControls,
+    laserPointer: remoteLaserPointer,
+    liveError,
+    connectToRoom,
+    disconnect: disconnectLiveRoom,
+    sendBoardUpdate,
+    sendTeacherControls,
+    sendAudioSync,
+    sendLaserPointer,
+    sendStudentStatus,
+    getCachedBoard,
+  } = useClassroom({
+    onInitialRoomState: ({
+      room: initialRoom,
+      selfParticipantId,
+      selfRole,
+      boardsByKey,
+    }) => {
+      teacherSessionRef.current = { role: selfRole, participantId: selfParticipantId };
+      const initialBoardKey =
+        selfRole === 'teacher'
+          ? initialRoom.controls.collaborationMode === 'shared'
+            ? 'shared'
+            : 'teacher'
+          : initialRoom.controls.spotlightBoardKey &&
+              initialRoom.controls.spotlightBoardKey !== selfParticipantId
+            ? initialRoom.controls.spotlightBoardKey
+            : initialRoom.controls.collaborationMode === 'shared'
+              ? 'shared'
+              : selfParticipantId;
+
+      if (selfRole === 'teacher') {
+        setTeacherViewedBoardKey(initialBoardKey);
+      }
+
+      const initialSnapshots = boardsByKey[initialBoardKey] ?? {};
+      const nextSyncedMap: Record<string, string> = {};
+      for (const [pid, snap] of Object.entries(initialSnapshots)) {
+        nextSyncedMap[`${initialBoardKey}:${pid}`] = JSON.stringify(snap);
+      }
+      lastSyncedJsonRef.current = nextSyncedMap;
+      prevActiveBoardKeyRef.current = initialBoardKey;
+      replaceAllPageSnapshots(initialSnapshots);
+
+      if (
+        selfRole === 'student' ||
+        (selfRole === 'teacher' && pages.length === 0 && initialRoom.pages.length > 0)
+      ) {
+        void applyRemoteRoomAssets(initialRoom, true);
+      } else {
+        lastLoadedAssetsVersionRef.current = initialRoom.assetsVersion;
+      }
+
+      if (selfRole === 'student' && initialRoom.controls.followTeacher) {
+        setLeftPageIndex(initialRoom.controls.activeLeftIndex);
+        setRightPageIndex(initialRoom.controls.activeRightIndex);
+        setIsSplitView(initialRoom.controls.isSplitView);
+      }
+    },
+    onRemoteBoardUpdate: ({ boardKey, pageId, snapshot }) => {
+      if (boardKey !== activeBoardKeyRef.current) return;
+      lastSyncedJsonRef.current[`${boardKey}:${pageId}`] =
+        JSON.stringify(snapshot);
+      applyRemotePageSnapshot(pageId, snapshot);
+    },
+    onAssetsUpdated: (updatedRoom) => {
+      if (teacherSessionRef.current?.role === 'student') {
+        void applyRemoteRoomAssets(updatedRoom, true);
+      }
+    },
+    onControlsUpdated: (nextControls) => {
+      if (teacherSessionRef.current?.role === 'student' && nextControls.followTeacher) {
+        setLeftPageIndex(nextControls.activeLeftIndex);
+        setRightPageIndex(nextControls.activeRightIndex);
+        setIsSplitView(nextControls.isSplitView);
+      }
+    },
+    onAudioSync: () => {
+      // Handled reactively via liveRoom?.audioPlayback prop on AudioPlayerBar
+    },
+    onActionRejected: (reason) => {
+      setLiveNotice(reason);
+      window.setTimeout(() => setLiveNotice(null), 2600);
+    },
+  });
 
   useEffect(() => {
     try {
@@ -191,8 +409,47 @@ export const App: React.FC = () => {
       if (audioUrlRef.current) {
         URL.revokeObjectURL(audioUrlRef.current);
       }
+      for (const timer of Object.values(boardSyncTimersRef.current)) {
+        window.clearTimeout(timer);
+      }
     };
   }, []);
+
+  // Auto-detect ?room=CODE invite link on startup
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const roomParam = params.get('room');
+    if (!roomParam) return;
+    const cleanCode = roomParam.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!cleanCode) return;
+
+    const savedTeacherToken = getTeacherTokenForRoom(cleanCode);
+    if (savedTeacherToken) {
+      connectToRoom({
+        code: cleanCode,
+        role: 'teacher',
+        participantId: 'teacher',
+        name: 'Giáo viên',
+        teacherToken: savedTeacherToken,
+      });
+      return;
+    }
+
+    const savedStudent = getSavedStudentIdentity(cleanCode);
+    if (savedStudent) {
+      connectToRoom({
+        code: cleanCode,
+        role: 'student',
+        participantId: savedStudent.participantId,
+        name: savedStudent.name,
+      });
+      return;
+    }
+
+    setInitialJoinCode(cleanCode);
+    setLiveModalTab('join');
+    setShowLiveModal(true);
+  }, [connectToRoom]);
 
   const safeLeftIndex = Math.max(0, Math.min(pages.length - 1, leftPageIndex));
   const safeRightIndex = Math.max(0, Math.min(pages.length - 1, rightPageIndex));
@@ -202,6 +459,115 @@ export const App: React.FC = () => {
       ? safeRightIndex
       : safeLeftIndex;
   const focusedPage = pages[focusedPageIndex] ?? null;
+
+  // Compute active live boardKey & read-only lock status
+  const activeBoardKey = !liveSession
+    ? 'local'
+    : liveSession.role === 'teacher'
+      ? teacherViewedBoardKey
+      : liveControls.spotlightBoardKey &&
+          liveControls.spotlightBoardKey !== liveSession.participantId
+        ? liveControls.spotlightBoardKey
+        : liveControls.collaborationMode === 'shared'
+          ? 'shared'
+          : liveSession.participantId;
+
+  activeBoardKeyRef.current = activeBoardKey;
+
+  const isStageReadOnly = Boolean(
+    liveSession &&
+      liveSession.role === 'student' &&
+      (liveControls.drawingLocked ||
+        (liveControls.spotlightBoardKey !== null &&
+          liveControls.spotlightBoardKey !== liveSession.participantId))
+  );
+
+  // Switch displayed board snapshots whenever activeBoardKey changes (e.g. Teacher picks a student, or Spotlight toggles)
+  useEffect(() => {
+    if (!liveSession) {
+      prevActiveBoardKeyRef.current = 'local';
+      return;
+    }
+    if (prevActiveBoardKeyRef.current === activeBoardKey) return;
+    prevActiveBoardKeyRef.current = activeBoardKey;
+
+    setEditingTextId(null);
+    setSelectedEntity(null);
+    const boardSnapshots = getCachedBoard(activeBoardKey);
+    const nextSyncedMap: Record<string, string> = {};
+    for (const [pid, snap] of Object.entries(boardSnapshots)) {
+      nextSyncedMap[`${activeBoardKey}:${pid}`] = JSON.stringify(snap);
+    }
+    lastSyncedJsonRef.current = nextSyncedMap;
+    replaceAllPageSnapshots(boardSnapshots);
+  }, [liveSession, activeBoardKey, getCachedBoard, replaceAllPageSnapshots]);
+
+  // Broadcast local edits on the active board to the live room (debounced cleanly per page)
+  useEffect(() => {
+    if (!liveSession || liveConnectionStatus !== 'connected') return;
+    if (isStageReadOnly) return;
+
+    const currentBoardKey = activeBoardKeyRef.current;
+    if (currentBoardKey === 'local') return;
+
+    for (const page of pages) {
+      const pid = page.id;
+      const snap = getPageSnapshot(pid);
+      const serialized = JSON.stringify(snap);
+      const syncKey = `${currentBoardKey}:${pid}`;
+      if (lastSyncedJsonRef.current[syncKey] === serialized) continue;
+
+      if (boardSyncTimersRef.current[syncKey] !== undefined) {
+        window.clearTimeout(boardSyncTimersRef.current[syncKey]);
+      }
+      boardSyncTimersRef.current[syncKey] = window.setTimeout(() => {
+        delete boardSyncTimersRef.current[syncKey];
+        if (activeBoardKeyRef.current !== currentBoardKey) return;
+        lastSyncedJsonRef.current[syncKey] = serialized;
+        sendBoardUpdate(currentBoardKey, pid, snap);
+      }, 150);
+    }
+  }, [
+    liveSession,
+    liveConnectionStatus,
+    isStageReadOnly,
+    pages,
+    historiesByPage,
+    getPageSnapshot,
+    sendBoardUpdate,
+  ]);
+
+  // Sync teacher page navigation or student currentPageIndex
+  useEffect(() => {
+    if (!liveSession || liveConnectionStatus !== 'connected') return;
+    if (liveSession.role === 'teacher') {
+      if (
+        liveControls.activeLeftIndex !== safeLeftIndex ||
+        liveControls.activeRightIndex !== safeRightIndex ||
+        liveControls.isSplitView !== isSplitView
+      ) {
+        sendTeacherControls({
+          activeLeftIndex: safeLeftIndex,
+          activeRightIndex: safeRightIndex,
+          isSplitView,
+        });
+      }
+    } else {
+      sendStudentStatus({ currentPageIndex: focusedPageIndex });
+    }
+  }, [
+    liveSession,
+    liveConnectionStatus,
+    safeLeftIndex,
+    safeRightIndex,
+    isSplitView,
+    focusedPageIndex,
+    liveControls.activeLeftIndex,
+    liveControls.activeRightIndex,
+    liveControls.isSplitView,
+    sendTeacherControls,
+    sendStudentStatus,
+  ]);
 
   const handleEnterStudentFullscreen = useCallback(() => {
     if (focusedPage && editingTextId) {
@@ -283,6 +649,9 @@ export const App: React.FC = () => {
           setEditingTextId(null);
           setZoomFactor(1);
         }
+        if (liveSession?.role === 'teacher') {
+          setHasLocalUnsyncedAssets(true);
+        }
       } catch (err) {
         setUploadError(
           err instanceof Error
@@ -316,6 +685,9 @@ export const App: React.FC = () => {
       }
       audioUrlRef.current = loaded.url;
       setAudio(loaded);
+      if (liveSession?.role === 'teacher') {
+        setHasLocalUnsyncedAssets(true);
+      }
     } catch (err) {
       setUploadError(
         err instanceof Error
@@ -331,7 +703,10 @@ export const App: React.FC = () => {
       audioUrlRef.current = null;
     }
     setAudio(null);
-  }, []);
+    if (liveSession?.role === 'teacher') {
+      setHasLocalUnsyncedAssets(true);
+    }
+  }, [liveSession?.role]);
 
   const handleSelectActivePage = useCallback(
     (nextIndex: number) => {
@@ -388,8 +763,11 @@ export const App: React.FC = () => {
       if (preset !== 'all') {
         setActiveTool(ENGINE_PRESETS[preset].defaultTool);
       }
+      if (liveSession?.role === 'teacher') {
+        setHasLocalUnsyncedAssets(true);
+      }
     },
-    []
+    [liveSession?.role]
   );
 
   const handleApplyEngineToAllPages = useCallback((preset: EnginePresetId) => {
@@ -398,7 +776,10 @@ export const App: React.FC = () => {
     if (preset !== 'all') {
       setActiveTool(ENGINE_PRESETS[preset].defaultTool);
     }
-  }, []);
+    if (liveSession?.role === 'teacher') {
+      setHasLocalUnsyncedAssets(true);
+    }
+  }, [liveSession?.role]);
 
   const handleRemovePage = useCallback(
     (pageId: string) => {
@@ -424,8 +805,11 @@ export const App: React.FC = () => {
         }
         return remaining;
       });
+      if (liveSession?.role === 'teacher') {
+        setHasLocalUnsyncedAssets(true);
+      }
     },
-    [pages.length, clearSelectionAndFlush]
+    [pages.length, clearSelectionAndFlush, liveSession?.role]
   );
 
   const handleSelectTool = useCallback(
@@ -554,7 +938,10 @@ export const App: React.FC = () => {
   // Keyboard shortcuts: Undo, Redo, Delete selected entity, and Spacebar temporary Move
   useEffect(() => {
     const isModalOpen =
-      showClearModal || showSettingsModal || pendingUploadRequest !== null;
+      showClearModal ||
+      showSettingsModal ||
+      showLiveModal ||
+      pendingUploadRequest !== null;
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (isModalOpen || !focusedPage) return;
@@ -649,6 +1036,7 @@ export const App: React.FC = () => {
   }, [
     showClearModal,
     showSettingsModal,
+    showLiveModal,
     pendingUploadRequest,
     focusedPage,
     editingTextId,
@@ -767,6 +1155,176 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleCreateLiveRoom = useCallback(
+    async (params: {
+      title: string;
+      teacherName: string;
+      collaborationMode: CollaborationMode;
+    }): Promise<{ code: string } | null> => {
+      setLiveModalError(null);
+      setLiveBusy(true);
+      setLiveBusyStatus('Đang tạo phòng học...');
+      try {
+        const created = await createLiveRoom(params);
+        saveTeacherTokenForRoom(created.code, created.teacherToken);
+
+        if (pages.length > 0) {
+          await uploadRoomPages(
+            created.code,
+            created.teacherToken,
+            pages,
+            (msg) => setLiveBusyStatus(msg)
+          );
+        }
+        if (audio) {
+          await uploadRoomAudio(
+            created.code,
+            created.teacherToken,
+            audio,
+            (msg) => setLiveBusyStatus(msg)
+          );
+        }
+
+        const initialBoardKey =
+          params.collaborationMode === 'shared' ? 'shared' : 'teacher';
+        setTeacherViewedBoardKey(initialBoardKey);
+        setHasLocalUnsyncedAssets(false);
+
+        const nextUrl = new URL(window.location.href);
+        nextUrl.searchParams.set('room', created.code);
+        window.history.replaceState({}, '', nextUrl.toString());
+
+        connectToRoom({
+          code: created.code,
+          role: 'teacher',
+          participantId: 'teacher',
+          name: params.teacherName,
+          teacherToken: created.teacherToken,
+        });
+
+        return { code: created.code };
+      } catch (err) {
+        setLiveModalError(
+          err instanceof Error
+            ? err.message
+            : 'Không thể tạo phòng học. Vui lòng thử lại.'
+        );
+        return null;
+      } finally {
+        setLiveBusy(false);
+        setLiveBusyStatus(null);
+      }
+    },
+    [pages, audio, connectToRoom]
+  );
+
+  const handleJoinLiveRoom = useCallback(
+    async (params: { code: string; studentName: string }): Promise<boolean> => {
+      setLiveModalError(null);
+      setLiveBusy(true);
+      setLiveBusyStatus('Đang kết nối vào lớp học...');
+      try {
+        const existing = getSavedStudentIdentity(params.code);
+        const joined = await joinLiveRoom({
+          code: params.code,
+          name: params.studentName,
+          participantId: existing?.participantId,
+        });
+        saveStudentIdentity(
+          joined.room.code,
+          joined.participantId,
+          joined.name
+        );
+
+        const nextUrl = new URL(window.location.href);
+        nextUrl.searchParams.set('room', joined.room.code);
+        window.history.replaceState({}, '', nextUrl.toString());
+
+        setIsTeacherDrawerOpen(false);
+        connectToRoom({
+          code: joined.room.code,
+          role: 'student',
+          participantId: joined.participantId,
+          name: joined.name,
+        });
+        return true;
+      } catch (err) {
+        setLiveModalError(
+          err instanceof Error
+            ? err.message
+            : 'Không thể tham gia lớp học. Vui lòng kiểm tra lại mã lớp.'
+        );
+        return false;
+      } finally {
+        setLiveBusy(false);
+        setLiveBusyStatus(null);
+      }
+    },
+    [connectToRoom]
+  );
+
+  const handlePushAssetsToRoom = useCallback(async () => {
+    if (!liveSession || liveSession.role !== 'teacher' || !liveSession.teacherToken) {
+      return;
+    }
+    setIsSyncingAssets(true);
+    try {
+      if (pages.length > 0) {
+        await uploadRoomPages(
+          liveSession.code,
+          liveSession.teacherToken,
+          pages
+        );
+      }
+      if (audio?.blob) {
+        await uploadRoomAudio(
+          liveSession.code,
+          liveSession.teacherToken,
+          audio
+        );
+      } else if (!audio && liveRoom?.audio) {
+        await deleteRoomAudio(liveSession.code, liveSession.teacherToken);
+      }
+      setHasLocalUnsyncedAssets(false);
+      setLiveNotice('Đã cập nhật đề và audio mới lên lớp!');
+      window.setTimeout(() => setLiveNotice(null), 2400);
+    } catch (err) {
+      setUploadError(
+        err instanceof Error
+          ? err.message
+          : 'Không thể đồng bộ tài liệu lên phòng học.'
+      );
+    } finally {
+      setIsSyncingAssets(false);
+    }
+  }, [liveSession, pages, audio, liveRoom?.audio]);
+
+  const handleLeaveLiveRoom = useCallback(() => {
+    setIsLaserMode(false);
+    setTeacherLocalLaser({ active: false, pageId: null, x: 0, y: 0 });
+    setHasLocalUnsyncedAssets(false);
+    teacherSessionRef.current = null;
+    disconnectLiveRoom();
+
+    const nextUrl = new URL(window.location.href);
+    if (nextUrl.searchParams.has('room')) {
+      nextUrl.searchParams.delete('room');
+      window.history.replaceState({}, '', nextUrl.toString());
+    }
+  }, [disconnectLiveRoom]);
+
+  const handleLaserMove = useCallback(
+    (state: { active: boolean; pageId: string; x: number; y: number }) => {
+      setTeacherLocalLaser(state);
+      const now = Date.now();
+      if (!state.active || now - lastLaserSentAtRef.current >= 45) {
+        lastLaserSentAtRef.current = now;
+        sendLaserPointer(state);
+      }
+    },
+    [sendLaserPointer]
+  );
+
   const renderStagePane = (
     page: WorksheetPage,
     slot: 'left' | 'right',
@@ -785,6 +1343,11 @@ export const App: React.FC = () => {
         setFocusedSlot(slot);
       }
     };
+
+    const activeLaser =
+      liveSession?.role === 'teacher' && isLaserMode
+        ? teacherLocalLaser
+        : remoteLaserPointer;
 
     return (
       <WorksheetStage
@@ -823,6 +1386,10 @@ export const App: React.FC = () => {
         shiftAxisLock={settings.shiftAxisLock}
         onWheelZoomStep={handleWheelZoomStep}
         onCanvasHoverChange={handleCanvasHoverChange}
+        isReadOnly={isStageReadOnly}
+        isLaserMode={liveSession?.role === 'teacher' && isLaserMode}
+        laserPointer={liveSession ? activeLaser : null}
+        onLaserMove={handleLaserMove}
       />
     );
   };
@@ -850,10 +1417,33 @@ export const App: React.FC = () => {
           </div>
 
           <div className="header-audio-slot">
-            <AudioPlayerBar audio={audio} />
+            <AudioPlayerBar
+              audio={audio}
+              syncEnabled={Boolean(liveSession && liveControls.syncAudio)}
+              isTeacherHost={!liveSession || liveSession.role === 'teacher'}
+              remotePlayback={liveRoom?.audioPlayback ?? null}
+              onBroadcastAudioSync={sendAudioSync}
+            />
           </div>
 
           <div className="header-actions">
+            {!liveSession && (
+              <button
+                type="button"
+                className="live-launch-btn"
+                data-testid="btn-open-live-modal"
+                onClick={() => {
+                  setLiveModalError(null);
+                  setLiveModalTab(pages.length > 0 ? 'create' : 'join');
+                  setShowLiveModal(true);
+                }}
+                title="Tạo phòng học Live hoặc nhập mã lớp để học cùng giáo viên"
+              >
+                <Radio size={16} />
+                <span>Lớp học Live</span>
+              </button>
+            )}
+
             {pages.length > 0 && (
               <>
                 <button
@@ -867,22 +1457,24 @@ export const App: React.FC = () => {
                   <span>Full màn hình</span>
                 </button>
 
-                <button
-                  type="button"
-                  className={`teacher-toggle-btn ${
-                    isTeacherDrawerOpen ? 'is-open' : ''
-                  }`}
-                  data-testid="teacher-drawer-toggle"
-                  onClick={() => setIsTeacherDrawerOpen((prev) => !prev)}
-                >
-                  <Settings2 size={17} />
-                  <span>Thiết lập đề &amp; Audio</span>
-                  {isTeacherDrawerOpen ? (
-                    <ChevronUp size={16} />
-                  ) : (
-                    <ChevronDown size={16} />
-                  )}
-                </button>
+                {(!liveSession || liveSession.role === 'teacher') && (
+                  <button
+                    type="button"
+                    className={`teacher-toggle-btn ${
+                      isTeacherDrawerOpen ? 'is-open' : ''
+                    }`}
+                    data-testid="teacher-drawer-toggle"
+                    onClick={() => setIsTeacherDrawerOpen((prev) => !prev)}
+                  >
+                    <Settings2 size={17} />
+                    <span>Thiết lập đề &amp; Audio</span>
+                    {isTeacherDrawerOpen ? (
+                      <ChevronUp size={16} />
+                    ) : (
+                      <ChevronDown size={16} />
+                    )}
+                  </button>
+                )}
               </>
             )}
 
@@ -905,10 +1497,80 @@ export const App: React.FC = () => {
             data-testid="student-fullscreen-audio"
           >
             <div className="header-audio-slot">
-              <AudioPlayerBar audio={audio} />
+              <AudioPlayerBar
+                audio={audio}
+                syncEnabled={Boolean(liveSession && liveControls.syncAudio)}
+                isTeacherHost={!liveSession || liveSession.role === 'teacher'}
+                remotePlayback={liveRoom?.audioPlayback ?? null}
+                onBroadcastAudioSync={sendAudioSync}
+              />
             </div>
           </div>
         )
+      )}
+
+      {/* Live Classroom Bar */}
+      {liveSession && !isStudentFullscreen && (
+        <LiveClassroomBar
+          roomCode={liveSession.code}
+          roomTitle={liveRoom?.title || 'Lớp học Klaswell'}
+          role={liveSession.role}
+          selfParticipantId={liveSession.participantId}
+          selfName={liveSession.name}
+          connectionStatus={liveConnectionStatus}
+          participants={liveParticipants}
+          controls={liveControls}
+          activeBoardKey={activeBoardKey}
+          isLaserMode={isLaserMode}
+          hasLocalUnsyncedAssets={hasLocalUnsyncedAssets}
+          isSyncingAssets={isSyncingAssets}
+          hasAudio={Boolean(audio)}
+          onSelectBoardKey={(nextKey) => setTeacherViewedBoardKey(nextKey)}
+          onToggleCollaborationMode={() => {
+            const nextMode: CollaborationMode =
+              liveControls.collaborationMode === 'shared'
+                ? 'individual'
+                : 'shared';
+            setTeacherViewedBoardKey(
+              nextMode === 'shared' ? 'shared' : 'teacher'
+            );
+            sendTeacherControls({
+              collaborationMode: nextMode,
+              spotlightBoardKey: null,
+            });
+          }}
+          onToggleLockDrawing={() =>
+            sendTeacherControls({ drawingLocked: !liveControls.drawingLocked })
+          }
+          onToggleFollowTeacher={() =>
+            sendTeacherControls({ followTeacher: !liveControls.followTeacher })
+          }
+          onToggleSyncAudio={() =>
+            sendTeacherControls({ syncAudio: !liveControls.syncAudio })
+          }
+          onToggleSpotlight={(boardKey) =>
+            sendTeacherControls({ spotlightBoardKey: boardKey })
+          }
+          onToggleLaserMode={() => {
+            setIsLaserMode((prev) => {
+              const next = !prev;
+              if (!next) {
+                setTeacherLocalLaser({ active: false, pageId: null, x: 0, y: 0 });
+                sendLaserPointer({ active: false, pageId: null, x: 0, y: 0 });
+              }
+              return next;
+            });
+          }}
+          onPushAssetsToRoom={() => void handlePushAssetsToRoom()}
+          onSubmitWork={(submitted) => sendStudentStatus({ submitted })}
+          onLeaveRoom={handleLeaveLiveRoom}
+        />
+      )}
+
+      {(liveNotice || liveError) && (
+        <div className="live-toast-banner" role="status">
+          {liveNotice || liveError}
+        </div>
       )}
 
       {/* Main Content */}
@@ -1045,6 +1707,21 @@ export const App: React.FC = () => {
           </div>
         </main>
       )}
+
+      {/* Live Classroom Setup / Join Modal */}
+      <LiveClassroomModal
+        isOpen={showLiveModal}
+        initialTab={liveModalTab}
+        initialJoinCode={initialJoinCode}
+        hasLocalPages={pages.length > 0}
+        hasLocalAudio={Boolean(audio)}
+        isBusy={liveBusy}
+        busyStatus={liveBusyStatus}
+        errorMessage={liveModalError}
+        onCreateRoom={handleCreateLiveRoom}
+        onJoinRoom={handleJoinLiveRoom}
+        onClose={() => setShowLiveModal(false)}
+      />
 
       {/* App Settings Modal */}
       <SettingsModal

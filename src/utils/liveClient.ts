@@ -1,0 +1,372 @@
+import type {
+  AudioAsset,
+  CollaborationMode,
+  LiveRole,
+  ParticipantInfo,
+  RemotePageMeta,
+  RoomSummary,
+  WorksheetPage,
+} from '../types';
+
+const AUDIO_CHUNK_SIZE = 3_500_000; // 3.5 MB per chunk (< 8 MB SQLite row limit)
+const STORAGE_TEACHER_TOKENS_KEY = 'klaswell.live.teacherTokens.v1';
+const STORAGE_STUDENT_IDENTITY_KEY = 'klaswell.live.studentIdentity.v1';
+const STORAGE_API_OVERRIDE_KEY = 'klaswell.liveApiUrl';
+
+export function getLiveApiBaseUrl(): string {
+  try {
+    const override = window.localStorage.getItem(STORAGE_API_OVERRIDE_KEY);
+    if (override && override.trim()) {
+      return override.trim().replace(/\/+$/, '');
+    }
+  } catch {
+    // Ignore storage errors
+  }
+
+  const envUrl = import.meta.env.VITE_LIVE_API_URL as string | undefined;
+  if (envUrl && envUrl.trim()) {
+    return envUrl.trim().replace(/\/+$/, '');
+  }
+
+  if (
+    typeof window !== 'undefined' &&
+    (window.location.hostname === 'localhost' ||
+      window.location.hostname === '127.0.0.1' ||
+      window.location.hostname === '[::1]')
+  ) {
+    return 'http://127.0.0.1:8787';
+  }
+
+  return '';
+}
+
+export function isLiveBackendConfigured(): boolean {
+  return getLiveApiBaseUrl().length > 0;
+}
+
+export function saveTeacherTokenForRoom(code: string, token: string): void {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_TEACHER_TOKENS_KEY);
+    const map = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    map[code.toUpperCase()] = token;
+    window.localStorage.setItem(STORAGE_TEACHER_TOKENS_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function getTeacherTokenForRoom(code: string): string | null {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_TEACHER_TOKENS_KEY);
+    if (!raw) return null;
+    const map = JSON.parse(raw) as Record<string, string>;
+    return map[code.toUpperCase()] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveStudentIdentity(
+  code: string,
+  participantId: string,
+  name: string
+): void {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_STUDENT_IDENTITY_KEY);
+    const map = raw
+      ? (JSON.parse(raw) as Record<string, { participantId: string; name: string }>)
+      : {};
+    map[code.toUpperCase()] = { participantId, name };
+    window.localStorage.setItem(STORAGE_STUDENT_IDENTITY_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore
+  }
+}
+
+export function getSavedStudentIdentity(
+  code: string
+): { participantId: string; name: string } | null {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_STUDENT_IDENTITY_KEY);
+    if (!raw) return null;
+    const map = JSON.parse(raw) as Record<
+      string,
+      { participantId: string; name: string }
+    >;
+    return map[code.toUpperCase()] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function parseJsonOrThrow<T>(res: Response): Promise<T> {
+  const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
+  if (!res.ok) {
+    throw new Error(
+      data.error || `Lỗi kết nối máy chủ phòng học (HTTP ${res.status}).`
+    );
+  }
+  return data;
+}
+
+function requireBaseUrl(): string {
+  const base = getLiveApiBaseUrl();
+  if (!base) {
+    throw new Error(
+      'Chưa cấu hình máy chủ Phòng học Live (VITE_LIVE_API_URL). Vui lòng deploy Cloudflare Worker và gắn biến môi trường.'
+    );
+  }
+  return base;
+}
+
+export async function createLiveRoom(params: {
+  title: string;
+  teacherName: string;
+  collaborationMode: CollaborationMode;
+}): Promise<{ code: string; teacherToken: string; room: RoomSummary }> {
+  const base = requireBaseUrl();
+  const res = await fetch(`${base}/api/rooms`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  return parseJsonOrThrow(res);
+}
+
+export async function fetchLiveRoom(
+  code: string
+): Promise<{ room: RoomSummary; participants: ParticipantInfo[] }> {
+  const base = requireBaseUrl();
+  const res = await fetch(`${base}/api/rooms/${encodeURIComponent(code.trim().toUpperCase())}`);
+  return parseJsonOrThrow(res);
+}
+
+export async function joinLiveRoom(params: {
+  code: string;
+  name: string;
+  participantId?: string;
+}): Promise<{ participantId: string; name: string; room: RoomSummary }> {
+  const base = requireBaseUrl();
+  const res = await fetch(
+    `${base}/api/rooms/${encodeURIComponent(params.code.trim().toUpperCase())}/join`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: params.name,
+        participantId: params.participantId,
+      }),
+    }
+  );
+  return parseJsonOrThrow(res);
+}
+
+export async function serializePageToImageBlob(
+  page: WorksheetPage
+): Promise<{ blob: Blob; contentType: string }> {
+  const canvas = document.createElement('canvas');
+  canvas.width = page.naturalWidth;
+  canvas.height = page.naturalHeight;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Không thể nén trang đề để tải lên phòng học.');
+  }
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(page.imageElement, 0, 0, canvas.width, canvas.height);
+
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob(
+      (b) =>
+        b ? resolve(b) : reject(new Error('Không thể chuyển đổi ảnh trang đề.')),
+      'image/jpeg',
+      0.86
+    );
+  });
+
+  return { blob, contentType: 'image/jpeg' };
+}
+
+export async function uploadRoomPages(
+  code: string,
+  teacherToken: string,
+  pages: WorksheetPage[],
+  onProgress?: (text: string) => void
+): Promise<RoomSummary> {
+  const base = requireBaseUrl();
+  const cleanCode = encodeURIComponent(code.trim().toUpperCase());
+
+  for (let i = 0; i < pages.length; i++) {
+    const page = pages[i];
+    onProgress?.(`Đang đồng bộ trang đề ${i + 1} / ${pages.length}...`);
+    const { blob, contentType } = await serializePageToImageBlob(page);
+
+    const qs = new URLSearchParams({
+      name: page.name,
+      width: String(page.naturalWidth),
+      height: String(page.naturalHeight),
+      sourcePageNumber: String(page.sourcePageNumber),
+      enginePreset: page.enginePreset,
+      sortOrder: String(i),
+    });
+
+    const res = await fetch(
+      `${base}/api/rooms/${cleanCode}/pages/${encodeURIComponent(page.id)}?${qs.toString()}`,
+      {
+        method: 'PUT',
+        headers: {
+          'Content-Type': contentType,
+          'X-Teacher-Token': teacherToken,
+        },
+        body: blob,
+      }
+    );
+    await parseJsonOrThrow(res);
+  }
+
+  const enginePresets: Record<string, string> = {};
+  for (const p of pages) {
+    enginePresets[p.id] = p.enginePreset;
+  }
+
+  const commitRes = await fetch(`${base}/api/rooms/${cleanCode}/pages-commit`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Teacher-Token': teacherToken,
+    },
+    body: JSON.stringify({
+      pageIds: pages.map((p) => p.id),
+      enginePresets,
+    }),
+  });
+  const data = await parseJsonOrThrow<{ ok: boolean; room: RoomSummary }>(
+    commitRes
+  );
+  return data.room;
+}
+
+export async function uploadRoomAudio(
+  code: string,
+  teacherToken: string,
+  audio: AudioAsset,
+  onProgress?: (text: string) => void
+): Promise<void> {
+  const base = requireBaseUrl();
+  const cleanCode = encodeURIComponent(code.trim().toUpperCase());
+  let blob: Blob | undefined = audio.blob;
+  if (!blob) {
+    const audioRes = await fetch(audio.url);
+    blob = await audioRes.blob();
+  }
+
+  const totalChunks = Math.max(1, Math.ceil(blob.size / AUDIO_CHUNK_SIZE));
+  const contentType = blob.type || 'audio/mpeg';
+
+  for (let idx = 0; idx < totalChunks; idx++) {
+    onProgress?.(
+      totalChunks > 1
+        ? `Đang tải file audio (${idx + 1}/${totalChunks})...`
+        : 'Đang tải file audio lên phòng học...'
+    );
+    const slice = blob.slice(
+      idx * AUDIO_CHUNK_SIZE,
+      Math.min(blob.size, (idx + 1) * AUDIO_CHUNK_SIZE)
+    );
+    const qs = new URLSearchParams({
+      index: String(idx),
+      total: String(totalChunks),
+      totalBytes: String(blob.size),
+      name: audio.name,
+    });
+    const res = await fetch(`${base}/api/rooms/${cleanCode}/audio-chunk?${qs.toString()}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': contentType,
+        'X-Teacher-Token': teacherToken,
+      },
+      body: slice,
+    });
+    await parseJsonOrThrow(res);
+  }
+}
+
+export async function deleteRoomAudio(
+  code: string,
+  teacherToken: string
+): Promise<RoomSummary> {
+  const base = requireBaseUrl();
+  const cleanCode = encodeURIComponent(code.trim().toUpperCase());
+  const res = await fetch(`${base}/api/rooms/${cleanCode}/audio`, {
+    method: 'DELETE',
+    headers: {
+      'X-Teacher-Token': teacherToken,
+    },
+  });
+  const data = await parseJsonOrThrow<{ ok: boolean; room: RoomSummary }>(res);
+  return data.room;
+}
+
+export function buildPageImageUrl(
+  code: string,
+  pageId: string,
+  assetsVersion: number
+): string {
+  const base = requireBaseUrl();
+  return `${base}/api/rooms/${encodeURIComponent(code.toUpperCase())}/pages/${encodeURIComponent(pageId)}/image?v=${assetsVersion}`;
+}
+
+export function buildRoomAudioUrl(code: string, assetsVersion: number): string {
+  const base = requireBaseUrl();
+  return `${base}/api/rooms/${encodeURIComponent(code.toUpperCase())}/audio?v=${assetsVersion}`;
+}
+
+export function buildRoomWebSocketUrl(params: {
+  code: string;
+  role: LiveRole;
+  participantId?: string;
+  name: string;
+  teacherToken?: string | null;
+}): string {
+  const base = requireBaseUrl();
+  const wsBase = base.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:');
+  const qs = new URLSearchParams({
+    role: params.role,
+    name: params.name,
+  });
+  if (params.participantId) qs.set('participantId', params.participantId);
+  if (params.teacherToken) qs.set('token', params.teacherToken);
+  return `${wsBase}/api/rooms/${encodeURIComponent(params.code.toUpperCase())}/ws?${qs.toString()}`;
+}
+
+export async function loadRemoteRoomPages(
+  code: string,
+  remotePages: RemotePageMeta[],
+  assetsVersion: number
+): Promise<WorksheetPage[]> {
+  const sorted = [...remotePages].sort((a, b) => a.sortOrder - b.sortOrder);
+  const loaded = await Promise.all(
+    sorted.map(async (meta) => {
+      const url = buildPageImageUrl(code, meta.id, assetsVersion);
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const image = new Image();
+        image.crossOrigin = 'anonymous';
+        image.onload = () => resolve(image);
+        image.onerror = () =>
+          reject(new Error(`Không tải được trang đề "${meta.name}" từ phòng học.`));
+        image.src = url;
+      });
+      return {
+        id: meta.id,
+        name: meta.name,
+        url,
+        naturalWidth: img.naturalWidth || meta.naturalWidth,
+        naturalHeight: img.naturalHeight || meta.naturalHeight,
+        imageElement: img,
+        sourcePageNumber: meta.sourcePageNumber,
+        enginePreset: meta.enginePreset || 'all',
+      } satisfies WorksheetPage;
+    })
+  );
+  return loaded;
+}

@@ -222,6 +222,7 @@ export async function loadAudioFile(file: File): Promise<AudioAsset> {
     return {
       name: file.name,
       url: objectUrl,
+      blob: file,
     };
   } catch (err) {
     URL.revokeObjectURL(objectUrl);

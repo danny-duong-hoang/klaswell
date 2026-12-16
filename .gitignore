@@ -8,6 +8,8 @@ node_modules
 dist
 dist-ssr
 .vercel
+.wrangler
+.env*
 *.local
 
 # Editor & OS
@@ -16,6 +18,3 @@ dist-ssr
 .idea
 .DS_Store
 Thumbs.db
-
-.vercel
-.env*

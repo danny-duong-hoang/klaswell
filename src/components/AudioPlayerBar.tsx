@@ -1,9 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Pause, Play, RotateCcw, Volume2, VolumeX } from 'lucide-react';
-import type { AudioAsset } from '../types';
+import type { AudioAsset, AudioPlaybackState } from '../types';
 
 interface AudioPlayerBarProps {
   audio: AudioAsset | null;
+  syncEnabled?: boolean;
+  isTeacherHost?: boolean;
+  remotePlayback?: AudioPlaybackState | null;
+  onBroadcastAudioSync?: (isPlaying: boolean, currentTime: number) => void;
 }
 
 function formatTime(seconds: number): string {
@@ -14,23 +18,68 @@ function formatTime(seconds: number): string {
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
-export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({ audio }) => {
+export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
+  audio,
+  syncEnabled = false,
+  isTeacherHost = true,
+  remotePlayback = null,
+  onBroadcastAudioSync,
+}) => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [isMuted, setIsMuted] = useState(false);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+  const lastRemoteUpdatedAtRef = useRef<number>(0);
 
   // Reset playback state whenever audio file changes
   useEffect(() => {
     setIsPlaying(false);
     setCurrentTime(0);
     setDuration(0);
+    setAutoplayBlocked(false);
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.currentTime = 0;
     }
   }, [audio?.url]);
+
+  // Apply remote teacher playback sync on student side
+  useEffect(() => {
+    if (!syncEnabled || isTeacherHost || !remotePlayback || !audio) return;
+    if (remotePlayback.updatedAt <= lastRemoteUpdatedAtRef.current) return;
+    lastRemoteUpdatedAtRef.current = remotePlayback.updatedAt;
+
+    const el = audioRef.current;
+    if (!el) return;
+
+    const elapsedSec = remotePlayback.isPlaying
+      ? Math.max(0, (Date.now() - remotePlayback.updatedAt) / 1000)
+      : 0;
+    const targetTime = remotePlayback.currentTime + elapsedSec;
+
+    if (Math.abs(el.currentTime - targetTime) > 0.65 && Number.isFinite(targetTime)) {
+      el.currentTime = targetTime;
+      setCurrentTime(targetTime);
+    }
+
+    if (remotePlayback.isPlaying && el.paused) {
+      el.play()
+        .then(() => {
+          setIsPlaying(true);
+          setAutoplayBlocked(false);
+        })
+        .catch(() => {
+          setIsPlaying(false);
+          setAutoplayBlocked(true);
+        });
+    } else if (!remotePlayback.isPlaying && !el.paused) {
+      el.pause();
+      setIsPlaying(false);
+      setAutoplayBlocked(false);
+    }
+  }, [syncEnabled, isTeacherHost, remotePlayback, audio]);
 
   if (!audio) {
     return (
@@ -51,12 +100,19 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({ audio }) => {
       try {
         await el.play();
         setIsPlaying(true);
+        setAutoplayBlocked(false);
+        if (syncEnabled && isTeacherHost) {
+          onBroadcastAudioSync?.(true, el.currentTime);
+        }
       } catch {
         setIsPlaying(false);
       }
     } else {
       el.pause();
       setIsPlaying(false);
+      if (syncEnabled && isTeacherHost) {
+        onBroadcastAudioSync?.(false, el.currentTime);
+      }
     }
   };
 
@@ -65,6 +121,9 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({ audio }) => {
     if (!el) return;
     el.currentTime = 0;
     setCurrentTime(0);
+    if (syncEnabled && isTeacherHost) {
+      onBroadcastAudioSync?.(!el.paused, 0);
+    }
   };
 
   const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -73,6 +132,9 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({ audio }) => {
     setCurrentTime(nextTime);
     if (el && Number.isFinite(nextTime)) {
       el.currentTime = nextTime;
+      if (syncEnabled && isTeacherHost) {
+        onBroadcastAudioSync?.(!el.paused, nextTime);
+      }
     }
   };
 
@@ -84,6 +146,7 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({ audio }) => {
       <audio
         ref={audioRef}
         src={audio.url}
+        crossOrigin={audio.url.startsWith('blob:') ? undefined : 'anonymous'}
         preload="metadata"
         muted={isMuted}
         onLoadedMetadata={(e) => {
@@ -99,7 +162,12 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({ audio }) => {
         }}
         onPlay={() => setIsPlaying(true)}
         onPause={() => setIsPlaying(false)}
-        onEnded={() => setIsPlaying(false)}
+        onEnded={() => {
+          setIsPlaying(false);
+          if (syncEnabled && isTeacherHost) {
+            onBroadcastAudioSync?.(false, 0);
+          }
+        }}
       />
 
       <button
@@ -156,6 +224,12 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({ audio }) => {
       >
         {isMuted ? <VolumeX size={18} /> : <Volume2 size={18} />}
       </button>
+
+      {autoplayBlocked && (
+        <span className="audio-sync-hint" title="Trình duyệt chặn tự phát âm thanh">
+          Bấm Play để nghe
+        </span>
+      )}
     </div>
   );
 };

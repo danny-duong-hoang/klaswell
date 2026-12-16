@@ -131,6 +131,75 @@ export interface WorksheetPage extends WorksheetAsset {
 export interface AudioAsset {
   name: string;
   url: string;
+  /** Original uploaded File/Blob when loaded locally so it can be uploaded to a Live Classroom */
+  blob?: Blob;
+}
+
+export type LiveRole = 'teacher' | 'student';
+export type CollaborationMode = 'individual' | 'shared';
+
+export interface RemotePageMeta {
+  id: string;
+  name: string;
+  naturalWidth: number;
+  naturalHeight: number;
+  sourcePageNumber: number;
+  enginePreset: EnginePresetId;
+  contentType: string;
+  sortOrder: number;
+}
+
+export interface RoomAudioMeta {
+  name: string;
+  contentType: string;
+  totalBytes: number;
+  chunkCount: number;
+}
+
+export interface RoomControls {
+  collaborationMode: CollaborationMode;
+  drawingLocked: boolean;
+  followTeacher: boolean;
+  syncAudio: boolean;
+  activeLeftIndex: number;
+  activeRightIndex: number;
+  isSplitView: boolean;
+  spotlightBoardKey: string | null;
+}
+
+export interface AudioPlaybackState {
+  isPlaying: boolean;
+  currentTime: number;
+  updatedAt: number;
+}
+
+export interface ParticipantInfo {
+  id: string;
+  name: string;
+  role: LiveRole;
+  online: boolean;
+  currentPageIndex: number;
+  submittedAt: number | null;
+  updatedAt: number;
+}
+
+export interface RoomSummary {
+  code: string;
+  title: string;
+  teacherName: string;
+  assetsVersion: number;
+  controls: RoomControls;
+  audioPlayback: AudioPlaybackState;
+  pages: RemotePageMeta[];
+  audio: RoomAudioMeta | null;
+  createdAt: number;
+}
+
+export interface LaserPointerState {
+  active: boolean;
+  pageId: string | null;
+  x: number;
+  y: number;
 }
 
 export interface AppSettings {

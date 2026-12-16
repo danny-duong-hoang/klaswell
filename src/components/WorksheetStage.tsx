@@ -15,6 +15,7 @@ import {
 } from '../constants';
 import type {
   ColourOption,
+  LaserPointerState,
   LineItem,
   Point,
   StampItem,
@@ -76,6 +77,15 @@ interface WorksheetStageProps {
   shiftAxisLock: boolean;
   onWheelZoomStep: (direction: 1 | -1) => void;
   onCanvasHoverChange?: (hovered: boolean) => void;
+  isReadOnly?: boolean;
+  isLaserMode?: boolean;
+  laserPointer?: LaserPointerState | null;
+  onLaserMove?: (state: {
+    active: boolean;
+    pageId: string;
+    x: number;
+    y: number;
+  }) => void;
 }
 
 interface DragTextState {
@@ -155,7 +165,7 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
   paneLabel,
   isFocusedPane = true,
   onFocusPane,
-  activeTool,
+  activeTool: requestedTool,
   selectedColour,
   logicalBrushSize,
   logicalLineWidth,
@@ -185,7 +195,12 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
   shiftAxisLock,
   onWheelZoomStep,
   onCanvasHoverChange,
+  isReadOnly = false,
+  isLaserMode = false,
+  laserPointer = null,
+  onLaserMove,
 }) => {
+  const activeTool: ToolType = isReadOnly || isLaserMode ? 'pan' : requestedTool;
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const frameRef = useRef<HTMLDivElement | null>(null);
   const displayCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -658,6 +673,7 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
   // --- Viewport Pan Handlers ---
   const handleViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     onFocusPane?.();
+    if (isLaserMode) return;
     const isMiddleClick = e.pointerType === 'mouse' && e.button === 1;
     if (activeTool !== 'pan' && !isMiddleClick) return;
     if (!viewportRef.current) return;
@@ -1279,13 +1295,30 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
     <div
       ref={viewportRef}
       className={`stage-viewport tool-${activeTool} ${
-        isFocusedPane ? 'is-focused-pane' : 'is-secondary-pane'
-      }`}
+        isLaserMode ? 'is-laser-mode' : ''
+      } ${isFocusedPane ? 'is-focused-pane' : 'is-secondary-pane'}`}
       data-testid="stage-viewport"
       onPointerEnter={() => onCanvasHoverChange?.(true)}
-      onPointerLeave={() => onCanvasHoverChange?.(false)}
+      onPointerLeave={() => {
+        onCanvasHoverChange?.(false);
+        if (isLaserMode && onLaserMove) {
+          onLaserMove({ active: false, pageId: page.id, x: 0, y: 0 });
+        }
+      }}
       onPointerDown={handleViewportPointerDown}
-      onPointerMove={handleViewportPointerMove}
+      onPointerMove={(e) => {
+        if (isLaserMode && onLaserMove && frameRef.current) {
+          const pt = clientToNaturalPoint(
+            e.clientX,
+            e.clientY,
+            frameRef.current.getBoundingClientRect(),
+            naturalWidth,
+            naturalHeight
+          );
+          onLaserMove({ active: true, pageId: page.id, x: pt.x, y: pt.y });
+        }
+        handleViewportPointerMove(e);
+      }}
       onPointerUp={handleViewportPointerUp}
       onPointerCancel={handleViewportPointerUp}
     >
@@ -1308,6 +1341,7 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
         <img
           src={page.url}
           alt={page.name}
+          crossOrigin={page.url.startsWith('blob:') ? undefined : 'anonymous'}
           className="worksheet-base-image"
           draggable={false}
         />
@@ -1784,6 +1818,20 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
             );
           })}
         </div>
+
+        {/* Layer 5: Teacher Live Laser Pointer */}
+        {laserPointer &&
+          laserPointer.active &&
+          laserPointer.pageId === page.id && (
+            <div
+              className="live-laser-dot"
+              data-testid="live-laser-dot"
+              style={{
+                left: `${(laserPointer.x / naturalWidth) * 100}%`,
+                top: `${(laserPointer.y / naturalHeight) * 100}%`,
+              }}
+            />
+          )}
       </div>
     </div>
   );

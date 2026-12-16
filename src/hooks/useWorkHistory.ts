@@ -467,6 +467,35 @@ export function useWorkHistory() {
     setHistoriesByPage({});
   }, []);
 
+  const replaceAllPageSnapshots = useCallback(
+    (snapshotsByPage: Record<string, WorkSnapshot>) => {
+      gestureBasesRef.current = {};
+      const next: Record<string, PageHistoryEntry> = {};
+      for (const [pageId, snapshot] of Object.entries(snapshotsByPage)) {
+        next[pageId] = {
+          past: [],
+          present: snapshot ?? EMPTY_WORK_SNAPSHOT,
+          future: [],
+        };
+      }
+      setHistoriesByPage(next);
+    },
+    []
+  );
+
+  const applyRemotePageSnapshot = useCallback(
+    (pageId: string, snapshot: WorkSnapshot) => {
+      updatePageEntry(pageId, (prev) => {
+        if (snapshotsEqual(prev.present, snapshot)) return prev;
+        return {
+          ...prev,
+          present: snapshot,
+        };
+      });
+    },
+    [updatePageEntry]
+  );
+
   const canUndoPage = useCallback(
     (pageId: string | null | undefined): boolean => {
       if (!pageId) return false;
@@ -531,5 +560,7 @@ export function useWorkHistory() {
     redoPage,
     clearPage,
     resetAllPages,
+    replaceAllPageSnapshots,
+    applyRemotePageSnapshot,
   };
 }
