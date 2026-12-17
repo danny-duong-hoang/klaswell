@@ -7,6 +7,7 @@ export type ToolType =
   | 'tick'
   | 'cross'
   | 'circle'
+  | 'note'
   | 'eraser'
   | 'pan';
 
@@ -137,6 +138,22 @@ export interface ReadingTextDocument {
   questions?: ReadingQuestionItem[];
 }
 
+export interface PinNoteItem {
+  id: string;
+  /** Anchor X coordinate in natural worksheet image pixels [0..naturalWidth] */
+  x: number;
+  /** Anchor Y coordinate in natural worksheet image pixels [0..naturalHeight] */
+  y: number;
+  /** Vocabulary meaning / explanation / note body */
+  note: string;
+  /** Optional keyword or short phrase the pin refers to */
+  term?: string;
+  /** Optional evidence label such as "Q1".."Q5" */
+  evidenceLabel?: string;
+  /** Hex colour accent for the pin badge */
+  color: string;
+}
+
 export interface WorkSnapshot {
   strokes: StrokeItem[];
   lines: LineItem[];
@@ -144,6 +161,8 @@ export interface WorkSnapshot {
   texts: TextItem[];
   /** Live interactive text annotations (highlights, evidence underlines, vocab notes) */
   textAnnotations?: TextAnnotationItem[];
+  /** Sticky pin notes attached onto raster PDF / image worksheets */
+  pinNotes?: PinNoteItem[];
   /** Student/teacher typed answers keyed by ReadingQuestionItem.id */
   questionAnswers?: Record<string, string>;
 }

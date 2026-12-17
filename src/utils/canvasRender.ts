@@ -5,6 +5,7 @@ import {
 } from '../constants';
 import type {
   LineItem,
+  PinNoteItem,
   Point,
   StampItem,
   StrokeItem,
@@ -283,8 +284,51 @@ export function drawTextItemsToCanvas(
   }
 }
 
+function drawPinNotesToCanvas(
+  ctx: CanvasRenderingContext2D,
+  naturalWidth: number,
+  naturalHeight: number,
+  pinNotes: PinNoteItem[]
+): void {
+  if (pinNotes.length === 0) return;
+  const scaleFactor = Math.max(0.85, Math.min(2.2, Math.max(naturalWidth, naturalHeight) / 1000));
+  const pillH = Math.round(28 * scaleFactor);
+  const fontPx = Math.round(14 * scaleFactor);
+
+  pinNotes.forEach((pin, idx) => {
+    const label = pin.evidenceLabel?.trim() || `#${idx + 1}`;
+    ctx.save();
+    ctx.font = `800 ${fontPx}px ${WORKSHEET_FONT_FAMILY}`;
+    const textW = ctx.measureText(label).width;
+    const pillW = Math.max(pillH, Math.round(textW + 18 * scaleFactor));
+    const cx = Math.max(pillW / 2 + 4, Math.min(naturalWidth - pillW / 2 - 4, pin.x));
+    const cy = Math.max(pillH + 4, Math.min(naturalHeight - 4, pin.y));
+    const left = cx - pillW / 2;
+    const top = cy - pillH;
+
+    ctx.shadowColor = 'rgba(15, 23, 42, 0.28)';
+    ctx.shadowBlur = 8 * scaleFactor;
+    ctx.shadowOffsetY = 2 * scaleFactor;
+    ctx.fillStyle = pin.color || '#7c3aed';
+    ctx.beginPath();
+    ctx.roundRect(left, top, pillW, pillH, 999);
+    ctx.fill();
+
+    ctx.shadowColor = 'transparent';
+    ctx.lineWidth = Math.max(2, 2.5 * scaleFactor);
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, cx, top + pillH / 2 + 1);
+    ctx.restore();
+  });
+}
+
 /**
- * Composites a complete worksheet page (base image + strokes/highlighter/eraser + lines + stamps + texts)
+ * Composites a complete worksheet page (base image + strokes/highlighter/eraser + lines + stamps + texts + pin badges)
  * onto an offscreen full-resolution HTMLCanvasElement.
  */
 export function renderCompositePageCanvas(
@@ -326,7 +370,76 @@ export function renderCompositePageCanvas(
   const nonEmptyTexts = snapshot.texts.filter((t) => t.text.trim().length > 0);
   drawTextItemsToCanvas(exportCtx, nonEmptyTexts);
 
-  return exportCanvas;
+  // 6. Pin Note markers on raster PDF / image
+  const pinNotes = snapshot.pinNotes ?? [];
+  drawPinNotesToCanvas(exportCtx, naturalWidth, naturalHeight, pinNotes);
+
+  if (pinNotes.length === 0) {
+    return exportCanvas;
+  }
+
+  // Append a crisp Pin Notes legend strip at bottom when exporting
+  const padX = Math.max(24, Math.round(naturalWidth * 0.04));
+  const scaleFactor = Math.max(0.9, Math.min(2, naturalWidth / 1000));
+  const titleFontPx = Math.round(18 * scaleFactor);
+  const bodyFontPx = Math.round(15 * scaleFactor);
+  const lineH = Math.round(24 * scaleFactor);
+
+  exportCtx.font = `500 ${bodyFontPx}px ${WORKSHEET_FONT_FAMILY}`;
+  const wrappedEntries: { label: string; color: string; lines: string[] }[] =
+    pinNotes.map((pin, idx) => {
+      const tag = pin.evidenceLabel?.trim() || `#${idx + 1}`;
+      const prefix = pin.term ? `${pin.term}: ` : '';
+      return {
+        label: tag,
+        color: pin.color || '#7c3aed',
+        lines: wrapWordsToWidth(
+          exportCtx,
+          `[${tag}] ${prefix}${pin.note}`,
+          naturalWidth - padX * 2
+        ),
+      };
+    });
+
+  const totalFooterLines = wrappedEntries.reduce((acc, e) => acc + e.lines.length, 0);
+  const footerHeight = Math.round(
+    36 * scaleFactor + titleFontPx + totalFooterLines * lineH + 24 * scaleFactor
+  );
+
+  const combinedCanvas = document.createElement('canvas');
+  combinedCanvas.width = naturalWidth;
+  combinedCanvas.height = naturalHeight + footerHeight;
+  const combCtx = combinedCanvas.getContext('2d');
+  if (!combCtx) return exportCanvas;
+
+  combCtx.fillStyle = '#ffffff';
+  combCtx.fillRect(0, 0, combinedCanvas.width, combinedCanvas.height);
+  combCtx.drawImage(exportCanvas, 0, 0);
+
+  let cursorY = naturalHeight + Math.round(18 * scaleFactor);
+  combCtx.strokeStyle = '#cbd5e1';
+  combCtx.lineWidth = 2;
+  combCtx.beginPath();
+  combCtx.moveTo(padX, cursorY);
+  combCtx.lineTo(naturalWidth - padX, cursorY);
+  combCtx.stroke();
+
+  cursorY += Math.round(28 * scaleFactor);
+  combCtx.font = `800 ${titleFontPx}px ${WORKSHEET_FONT_FAMILY}`;
+  combCtx.fillStyle = '#0f172a';
+  combCtx.fillText('Ghi chú đính kèm (Pin Notes):', padX, cursorY);
+  cursorY += lineH;
+
+  combCtx.font = `600 ${bodyFontPx}px ${WORKSHEET_FONT_FAMILY}`;
+  for (const entry of wrappedEntries) {
+    combCtx.fillStyle = '#334155';
+    for (const line of entry.lines) {
+      combCtx.fillText(line, padX, cursorY);
+      cursorY += lineH;
+    }
+  }
+
+  return combinedCanvas;
 }
 
 function wrapWordsToWidth(

@@ -239,6 +239,9 @@ export const App: React.FC = () => {
     deleteText,
     upsertPageTextAnnotation,
     deletePageTextAnnotation,
+    upsertPagePinNote,
+    updatePagePinNoteLive,
+    deletePagePinNote,
     updatePageQuestionAnswerLive,
     undoPage,
     redoPage,
@@ -1681,6 +1684,9 @@ export const App: React.FC = () => {
         onUpdateTextLive={(id, fn) => updateTextLive(pid, id, fn)}
         onCommitTextChange={(id, fn) => commitTextChange(pid, id, fn)}
         onDeleteText={(id) => deleteText(pid, id)}
+        onUpsertPinNote={(pin) => upsertPagePinNote(pid, pin)}
+        onUpdatePinNoteLive={(id, fn) => updatePagePinNoteLive(pid, id, fn)}
+        onDeletePinNote={(id) => deletePagePinNote(pid, id)}
         ctrlWheelZoom={settings.ctrlWheelZoom}
         shiftAxisLock={settings.shiftAxisLock}
         onWheelZoomStep={(dir) => stepSlotZoom(slot, dir)}

@@ -42,6 +42,7 @@ export const ENGINE_PRESETS: Record<EnginePresetId, EnginePresetDefinition> = {
       'cross',
       'circle',
       'highlighter',
+      'note',
       'eraser',
       'pan',
     ],
@@ -60,7 +61,7 @@ export const ENGINE_PRESETS: Record<EnginePresetId, EnginePresetDefinition> = {
     teacherLabel: 'Engine 2: Nghe / Đọc & Điền từ (Write & Fill)',
     badgeLabel: 'Write & Fill',
     examHint: 'Listening Part 2–3, Reading & Writing Part 1, 3, 4, 5, 6 — Điền từ, điền chữ A–H, tô dạ quang & gạch từ đã dùng',
-    tools: ['text', 'letter', 'highlighter', 'line', 'eraser', 'pan'],
+    tools: ['text', 'letter', 'highlighter', 'note', 'line', 'eraser', 'pan'],
     defaultTool: 'text',
   },
   'tick-circle': {
@@ -68,7 +69,7 @@ export const ENGINE_PRESETS: Record<EnginePresetId, EnginePresetDefinition> = {
     teacherLabel: 'Engine 3: Đánh dấu Tick / Khoanh đáp án (Tick & Circle)',
     badgeLabel: 'Tick & Circle',
     examHint: 'Listening Part 4, Reading & Writing Part 2, 3 — Đánh dấu ✓, ✗ vào ô vuông hoặc khoanh tròn ◯ đáp án A/B/C',
-    tools: ['tick', 'circle', 'cross', 'highlighter', 'eraser', 'pan'],
+    tools: ['tick', 'circle', 'cross', 'highlighter', 'note', 'eraser', 'pan'],
     defaultTool: 'tick',
   },
   'colour-write': {

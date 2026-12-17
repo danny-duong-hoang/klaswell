@@ -4465,3 +4465,271 @@ textarea {
     grid-template-columns: 1fr;
   }
 }
+
+
+/* =========================================================
+   Pin Notes Overlay & Bottom Tray on Raster PDF / Image Pages
+   ========================================================= */
+
+.stage-pane-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.stage-viewport.tool-note {
+  cursor: copy;
+}
+
+.pdf-pin-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 6;
+}
+
+.pdf-pin-overlay.is-place-mode {
+  cursor: copy;
+}
+
+.pdf-pin-marker {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 8px;
+  border-radius: 999px 999px 999px 3px;
+  border: 2px solid #ffffff;
+  color: #ffffff;
+  font-size: 0.74rem;
+  font-weight: 800;
+  line-height: 1.1;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.28);
+  cursor: pointer;
+  user-select: none;
+  z-index: 7;
+  transition: transform 0.14s ease, box-shadow 0.18s ease;
+}
+
+.pdf-pin-marker:hover {
+  transform: translate(-50%, -105%) scale(1.08);
+  z-index: 9;
+}
+
+.pdf-pin-marker.is-selected {
+  box-shadow: 0 0 0 3px #2563eb, 0 8px 18px rgba(15, 23, 42, 0.32);
+  z-index: 10;
+}
+
+@keyframes pin-marker-glow {
+  0%,
+  100% {
+    box-shadow: 0 0 0 5px rgba(250, 204, 21, 0.95),
+      0 0 22px rgba(245, 158, 11, 0.85);
+    transform: translate(-50%, -105%) scale(1.22);
+  }
+  50% {
+    box-shadow: 0 0 0 8px rgba(124, 58, 237, 0.7),
+      0 0 28px rgba(37, 99, 235, 0.8);
+    transform: translate(-50%, -105%) scale(1.32);
+  }
+}
+
+.pdf-pin-marker.is-flashing-glow {
+  animation: pin-marker-glow 0.72s ease-in-out 3;
+  z-index: 11;
+}
+
+.pin-marker-icon {
+  flex-shrink: 0;
+}
+
+.pin-note-popover {
+  position: absolute;
+  width: 296px;
+  max-width: calc(100vw - 32px);
+  background: #ffffff;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 14px;
+  box-shadow: 0 16px 36px rgba(15, 23, 42, 0.24);
+  padding: 10px 12px;
+  z-index: 30;
+  pointer-events: auto;
+}
+
+.pin-note-popover.place-above {
+  transform: translate(-50%, calc(-100% - 36px));
+}
+
+.pin-note-popover.place-below {
+  transform: translate(-50%, 10px);
+}
+
+.pin-note-popover .popover-close-btn {
+  color: #64748b;
+  margin-left: auto;
+}
+
+.pin-note-popover .popover-close-btn:hover {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+.pin-popover-form,
+.pin-popover-readonly {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pin-popover-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pin-swatches-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pin-tag-select {
+  padding: 3px 6px;
+  border-radius: 7px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #1e293b;
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.pin-term-input,
+.pin-body-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: 8px;
+  border: 1.5px solid #cbd5e1;
+  padding: 6px 9px;
+  font-family: inherit;
+  font-size: 0.82rem;
+  color: #0f172a;
+  background: #ffffff;
+}
+
+.pin-term-input:focus,
+.pin-body-textarea:focus {
+  outline: none;
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.16);
+}
+
+.pin-body-textarea {
+  resize: vertical;
+  line-height: 1.4;
+}
+
+.pin-popover-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.pin-popover-badge {
+  padding: 2px 7px;
+  border-radius: 6px;
+  color: #ffffff;
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.pin-readonly-term {
+  font-size: 0.84rem;
+  color: #0f172a;
+}
+
+.pin-readonly-body {
+  margin: 0;
+  font-size: 0.84rem;
+  color: #334155;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+
+/* Bottom Tray for Pin Notes on PDF / Image */
+.pdf-notes-tray {
+  flex-shrink: 0;
+  background: #ffffff;
+  border-top: 1.5px solid #e2e8f0;
+  padding: 8px 155px 8px 14px;
+  max-height: 112px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pdf-notes-tray-header {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: #475569;
+}
+
+.pdf-notes-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pdf-note-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  color: #334155;
+  font-size: 0.78rem;
+  cursor: pointer;
+  max-width: 100%;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease,
+    background-color 0.14s ease;
+}
+
+.pdf-note-chip:hover {
+  background: #f5f3ff;
+  border-color: #a855f7;
+}
+
+.pdf-note-chip.is-selected {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.25);
+}
+
+.pdf-note-chip-badge {
+  padding: 1px 6px;
+  border-radius: 6px;
+  color: #ffffff;
+  font-size: 0.7rem;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.pdf-note-chip-text {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

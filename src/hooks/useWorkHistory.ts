@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import type {
   LineItem,
+  PinNoteItem,
   StampItem,
   StrokeItem,
   TextAnnotationItem,
@@ -21,6 +22,7 @@ export const EMPTY_WORK_SNAPSHOT: WorkSnapshot = {
   stamps: [],
   texts: [],
   textAnnotations: [],
+  pinNotes: [],
   questionAnswers: {},
 };
 
@@ -36,6 +38,7 @@ function normalizeWorkSnapshot(
     textAnnotations: Array.isArray(raw.textAnnotations)
       ? raw.textAnnotations
       : [],
+    pinNotes: Array.isArray(raw.pinNotes) ? raw.pinNotes : [],
     questionAnswers:
       raw.questionAnswers && typeof raw.questionAnswers === 'object'
         ? raw.questionAnswers
@@ -126,6 +129,24 @@ function snapshotsEqual(a: WorkSnapshot, b: WorkSnapshot): boolean {
       return false;
     }
   }
+  const pinsA = a.pinNotes ?? [];
+  const pinsB = b.pinNotes ?? [];
+  if (pinsA.length !== pinsB.length) return false;
+  for (let i = 0; i < pinsA.length; i++) {
+    const pa = pinsA[i];
+    const pb = pinsB[i];
+    if (
+      pa.id !== pb.id ||
+      pa.x !== pb.x ||
+      pa.y !== pb.y ||
+      pa.note !== pb.note ||
+      (pa.term ?? '') !== (pb.term ?? '') ||
+      (pa.evidenceLabel ?? '') !== (pb.evidenceLabel ?? '') ||
+      pa.color !== pb.color
+    ) {
+      return false;
+    }
+  }
   const ansA = a.questionAnswers ?? {};
   const ansB = b.questionAnswers ?? {};
   const keysA = Object.keys(ansA);
@@ -155,6 +176,7 @@ export function snapshotHasWork(snapshot: WorkSnapshot): boolean {
     snapshot.stamps.length > 0 ||
     snapshot.texts.some((t) => t.text.trim().length > 0) ||
     (snapshot.textAnnotations?.length ?? 0) > 0 ||
+    (snapshot.pinNotes?.length ?? 0) > 0 ||
     Object.values(snapshot.questionAnswers ?? {}).some(
       (val) => val.trim().length > 0
     )
@@ -576,6 +598,54 @@ export function useWorkHistory() {
     [commitDiscreteChange]
   );
 
+  const upsertPagePinNote = useCallback(
+    (pageId: string, pinNote: PinNoteItem) => {
+      commitDiscreteChange(pageId, (curr) => {
+        const existing = curr.pinNotes ?? [];
+        const idx = existing.findIndex((p) => p.id === pinNote.id);
+        const nextPins =
+          idx >= 0
+            ? existing.map((item, i) => (i === idx ? pinNote : item))
+            : [...existing, pinNote];
+        return {
+          ...curr,
+          pinNotes: nextPins,
+        };
+      });
+    },
+    [commitDiscreteChange]
+  );
+
+  const updatePagePinNoteLive = useCallback(
+    (pageId: string, noteId: string, updater: (prev: PinNoteItem) => PinNoteItem) => {
+      updatePageEntry(pageId, (prev) => {
+        if (!gestureBasesRef.current[pageId]) {
+          gestureBasesRef.current[pageId] = stripEmptyTexts(prev.present, null);
+        }
+        return {
+          ...prev,
+          present: {
+            ...prev.present,
+            pinNotes: (prev.present.pinNotes ?? []).map((p) =>
+              p.id === noteId ? updater(p) : p
+            ),
+          },
+        };
+      });
+    },
+    [updatePageEntry]
+  );
+
+  const deletePagePinNote = useCallback(
+    (pageId: string, noteId: string) => {
+      commitDiscreteChange(pageId, (curr) => ({
+        ...curr,
+        pinNotes: (curr.pinNotes ?? []).filter((p) => p.id !== noteId),
+      }));
+    },
+    [commitDiscreteChange]
+  );
+
   const updatePageQuestionAnswerLive = useCallback(
     (pageId: string, questionId: string, value: string) => {
       updatePageEntry(pageId, (prev) => {
@@ -659,6 +729,9 @@ export function useWorkHistory() {
     deleteText,
     upsertPageTextAnnotation,
     deletePageTextAnnotation,
+    upsertPagePinNote,
+    updatePagePinNoteLive,
+    deletePagePinNote,
     updatePageQuestionAnswerLive,
     undoPage,
     redoPage,

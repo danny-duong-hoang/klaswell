@@ -62,6 +62,7 @@ describe('Listen, Colour & Write core logic', () => {
       expect(preset.tools).toContain(preset.defaultTool);
       expect(preset.tools).toContain('pan');
     }
+    expect(ENGINE_PRESETS.all.tools).toContain('note');
   });
 
   it('computes checkmark tick polyline points centered around stamp coordinates', () => {

@@ -119,6 +119,11 @@ const TOOL_BUTTON_META: Record<
     testId: 'tool-highlighter',
     title: 'Highlight key words in reading passages',
   },
+  note: {
+    label: 'Ghim Note',
+    testId: 'tool-note',
+    title: 'Thả ghim ghi chú (từ vựng / dẫn chứng Q1–Q5) lên file PDF hoặc Ảnh',
+  },
   eraser: {
     label: 'Eraser',
     testId: 'tool-eraser',
@@ -149,6 +154,8 @@ function renderToolIcon(tool: ToolType, size: number) {
       return <X size={size} strokeWidth={3} />;
     case 'highlighter':
       return <Highlighter size={size} />;
+    case 'note':
+      return <Pin size={size} />;
     case 'eraser':
       return <Eraser size={size} />;
     case 'pan':

@@ -5,7 +5,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { Check, Pencil, Trash2 } from 'lucide-react';
+import { Check, Pencil, Pin, StickyNote, Trash2, X } from 'lucide-react';
 import {
   HIGHLIGHTER_OPACITY,
   WORKSHEET_FONT_FAMILY,
@@ -17,6 +17,7 @@ import type {
   ColourOption,
   LaserPointerState,
   LineItem,
+  PinNoteItem,
   Point,
   StampItem,
   StampKind,
@@ -73,6 +74,9 @@ interface WorksheetStageProps {
   onUpdateTextLive: (id: string, updater: (item: TextItem) => TextItem) => void;
   onCommitTextChange: (id: string, updater: (item: TextItem) => TextItem) => void;
   onDeleteText: (id: string) => void;
+  onUpsertPinNote: (pin: PinNoteItem) => void;
+  onUpdatePinNoteLive: (id: string, updater: (prev: PinNoteItem) => PinNoteItem) => void;
+  onDeletePinNote: (id: string) => void;
   ctrlWheelZoom: boolean;
   shiftAxisLock: boolean;
   onWheelZoomStep: (direction: 1 | -1) => void;
@@ -160,6 +164,36 @@ const isStrokeTool = (
 const isTextTool = (tool: ToolType): boolean =>
   tool === 'text' || tool === 'letter';
 
+const PIN_NOTE_SWATCHES = [
+  '#7c3aed', // Violet (Vocab)
+  '#2563eb', // Blue (Evidence)
+  '#dc2626', // Red (Important)
+  '#16a34a', // Green
+  '#d97706', // Amber
+];
+
+const PIN_EVIDENCE_TAGS = ['Q1', 'Q2', 'Q3', 'Q4', 'Q5'];
+
+interface PendingPinDraft {
+  id?: string;
+  x: number;
+  y: number;
+  term: string;
+  note: string;
+  evidenceLabel: string;
+  color: string;
+}
+
+interface DragPinState {
+  id: string;
+  pointerId: number;
+  startClientX: number;
+  startClientY: number;
+  initialX: number;
+  initialY: number;
+  hasMoved: boolean;
+}
+
 export const WorksheetStage: React.FC<WorksheetStageProps> = ({
   page,
   paneLabel,
@@ -191,6 +225,9 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
   onUpdateTextLive,
   onCommitTextChange,
   onDeleteText,
+  onUpsertPinNote,
+  onUpdatePinNoteLive,
+  onDeletePinNote,
   ctrlWheelZoom,
   shiftAxisLock,
   onWheelZoomStep,
@@ -227,8 +264,15 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
   const dragTextRef = useRef<DragTextState | null>(null);
   const dragLineRef = useRef<DragLineState | null>(null);
   const dragStampRef = useRef<DragStampState | null>(null);
+  const dragPinRef = useRef<DragPinState | null>(null);
   const panStateRef = useRef<PanState | null>(null);
   const pendingZoomAnchorRef = useRef<ZoomAnchor | null>(null);
+  const pinFlashTimerRef = useRef<number | null>(null);
+  const pinElemRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+
+  // Pin Note state (for Phương án 1: sticky notes on raster PDF / images)
+  const [pinDraft, setPinDraft] = useState<PendingPinDraft | null>(null);
+  const [flashingPinId, setFlashingPinId] = useState<string | null>(null);
 
   // Hover cursor ring for Colour / Highlighter / Eraser tools
   const [cursorPreview, setCursorPreview] = useState<{
@@ -239,6 +283,64 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
 
   const { naturalWidth, naturalHeight } = page;
   const { strokes, lines, stamps, texts } = snapshot;
+  const pinNotes = snapshot.pinNotes ?? [];
+
+  const clearPinFlashGlow = useCallback(() => {
+    if (pinFlashTimerRef.current !== null) {
+      window.clearTimeout(pinFlashTimerRef.current);
+      pinFlashTimerRef.current = null;
+    }
+    setFlashingPinId(null);
+  }, []);
+
+  const triggerPinFlashGlow = useCallback((pinId: string) => {
+    if (pinFlashTimerRef.current !== null) {
+      window.clearTimeout(pinFlashTimerRef.current);
+      pinFlashTimerRef.current = null;
+    }
+    setFlashingPinId(pinId);
+    pinFlashTimerRef.current = window.setTimeout(() => {
+      setFlashingPinId((prev) => (prev === pinId ? null : prev));
+      pinFlashTimerRef.current = null;
+    }, 2400);
+
+    window.requestAnimationFrame(() => {
+      const pinEl = pinElemRefs.current[pinId];
+      if (pinEl) {
+        pinEl.scrollIntoView({
+          behavior: 'smooth',
+          block: 'center',
+          inline: 'center',
+        });
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (pinFlashTimerRef.current !== null) {
+        window.clearTimeout(pinFlashTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (isReadOnly && pinDraft && !pinDraft.id) {
+      setPinDraft(null);
+    }
+  }, [isReadOnly, pinDraft]);
+
+  useEffect(() => {
+    if (activeTool !== 'note' && pinDraft && !pinDraft.id) {
+      setPinDraft(null);
+    }
+  }, [activeTool, pinDraft]);
+
+  useEffect(() => {
+    if (pinDraft?.id && !pinNotes.some((p) => p.id === pinDraft.id)) {
+      setPinDraft(null);
+    }
+  }, [pinDraft, pinNotes]);
 
   const fitScale = Math.min(
     Math.max(120, paneSize.width - 32) / naturalWidth,
@@ -1291,13 +1393,149 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
   const allDisplayLines = draftLine ? [...lines, draftLine.line] : lines;
   const allDisplayStamps = draftStamp ? [...stamps, draftStamp.stamp] : stamps;
 
+  const openExistingPinEditor = (pin: PinNoteItem, shouldFlash: boolean) => {
+    onFocusPane?.();
+    setPinDraft({
+      id: pin.id,
+      x: pin.x,
+      y: pin.y,
+      term: pin.term ?? '',
+      note: pin.note,
+      evidenceLabel: pin.evidenceLabel ?? '',
+      color: pin.color,
+    });
+    if (shouldFlash) {
+      triggerPinFlashGlow(pin.id);
+    }
+  };
+
+  const handlePinOverlayPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (activeTool !== 'note' || isReadOnly || isLaserMode) return;
+    if (e.target !== e.currentTarget) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+    e.preventDefault();
+    onFocusPane?.();
+    clearPinFlashGlow();
+
+    const pt = clampPointToWorksheet(
+      getNatPoint(e.clientX, e.clientY),
+      naturalWidth,
+      naturalHeight
+    );
+
+    setPinDraft({
+      x: Math.round(pt.x * 10) / 10,
+      y: Math.round(pt.y * 10) / 10,
+      term: '',
+      note: '',
+      evidenceLabel: '',
+      color: '#7c3aed',
+    });
+  };
+
+  const handlePinButtonPointerDown = (
+    e: React.PointerEvent<HTMLButtonElement>,
+    pin: PinNoteItem
+  ) => {
+    e.stopPropagation();
+    onFocusPane?.();
+
+    if (activeTool === 'eraser' && !isReadOnly) {
+      e.preventDefault();
+      if (pinDraft?.id === pin.id) setPinDraft(null);
+      clearPinFlashGlow();
+      onDeletePinNote(pin.id);
+      return;
+    }
+
+    if (isReadOnly || (activeTool !== 'note' && activeTool !== 'pan')) {
+      if (isReadOnly) {
+        openExistingPinEditor(pin, false);
+      }
+      return;
+    }
+
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragPinRef.current = {
+      id: pin.id,
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      initialX: pin.x,
+      initialY: pin.y,
+      hasMoved: false,
+    };
+  };
+
+  const handlePinButtonPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const drag = dragPinRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+
+    const dxClient = e.clientX - drag.startClientX;
+    const dyClient = e.clientY - drag.startClientY;
+    if (!drag.hasMoved && Math.hypot(dxClient, dyClient) < 5) {
+      return;
+    }
+    drag.hasMoved = true;
+
+    const clamped = clampPointToWorksheet(
+      {
+        x: drag.initialX + dxClient / scale,
+        y: drag.initialY + dyClient / scale,
+      },
+      naturalWidth,
+      naturalHeight
+    );
+    const nx = Math.round(clamped.x * 10) / 10;
+    const ny = Math.round(clamped.y * 10) / 10;
+
+    onUpdatePinNoteLive(drag.id, (prev) => ({ ...prev, x: nx, y: ny }));
+    setPinDraft((prev) =>
+      prev && prev.id === drag.id ? { ...prev, x: nx, y: ny } : prev
+    );
+  };
+
+  const handlePinButtonPointerUp = (
+    e: React.PointerEvent<HTMLButtonElement>,
+    pin: PinNoteItem
+  ) => {
+    const drag = dragPinRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    dragPinRef.current = null;
+
+    if (drag.hasMoved) {
+      onFlushPendingGesture();
+    } else {
+      clearPinFlashGlow();
+      if (pinDraft?.id === pin.id) {
+        setPinDraft(null);
+      } else {
+        openExistingPinEditor(pin, false);
+      }
+    }
+  };
+
+  const pinsInteractive =
+    activeTool === 'note' ||
+    activeTool === 'pan' ||
+    activeTool === 'eraser' ||
+    isReadOnly;
+
   return (
-    <div
-      ref={viewportRef}
-      className={`stage-viewport tool-${activeTool} ${
-        isLaserMode ? 'is-laser-mode' : ''
-      } ${isFocusedPane ? 'is-focused-pane' : 'is-secondary-pane'}`}
-      data-testid="stage-viewport"
+    <div className="stage-pane-shell">
+      <div
+        ref={viewportRef}
+        className={`stage-viewport tool-${activeTool} ${
+          isLaserMode ? 'is-laser-mode' : ''
+        } ${isFocusedPane ? 'is-focused-pane' : 'is-secondary-pane'}`}
+        data-testid="stage-viewport"
       onPointerEnter={() => onCanvasHoverChange?.(true)}
       onPointerLeave={() => {
         onCanvasHoverChange?.(false);
@@ -1819,7 +2057,242 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
           })}
         </div>
 
-        {/* Layer 5: Teacher Live Laser Pointer */}
+        {/* Layer 5: Pin Notes Overlay (Sticky notes on PDF / Image) */}
+        <div
+          className={`pdf-pin-overlay ${
+            activeTool === 'note' && !isReadOnly ? 'is-place-mode' : ''
+          }`}
+          data-testid="pdf-pin-overlay"
+          style={{
+            pointerEvents:
+              activeTool === 'note' && !isReadOnly ? 'auto' : 'none',
+          }}
+          onPointerDown={handlePinOverlayPointerDown}
+        >
+          {pinNotes.map((pin, idx) => {
+            const isFlashing = flashingPinId === pin.id;
+            const isOpen = pinDraft?.id === pin.id;
+            const badgeText = pin.evidenceLabel?.trim() || String(idx + 1);
+            return (
+              <button
+                key={pin.id}
+                ref={(el) => {
+                  pinElemRefs.current[pin.id] = el;
+                }}
+                type="button"
+                className={`pdf-pin-marker ${isOpen ? 'is-selected' : ''} ${
+                  isFlashing ? 'is-flashing-glow' : ''
+                }`}
+                data-testid={`pdf-pin-marker-${pin.id}`}
+                data-pin-index={idx + 1}
+                data-flashing={isFlashing ? 'true' : undefined}
+                style={{
+                  left: `${(pin.x / naturalWidth) * 100}%`,
+                  top: `${(pin.y / naturalHeight) * 100}%`,
+                  backgroundColor: pin.color,
+                  pointerEvents: pinsInteractive ? 'auto' : 'none',
+                }}
+                title={`${pin.evidenceLabel ? `[${pin.evidenceLabel}] ` : ''}${
+                  pin.term ? `${pin.term}: ` : ''
+                }${pin.note}`}
+                onPointerDown={(e) => handlePinButtonPointerDown(e, pin)}
+                onPointerMove={handlePinButtonPointerMove}
+                onPointerUp={(e) => handlePinButtonPointerUp(e, pin)}
+                onPointerCancel={(e) => handlePinButtonPointerUp(e, pin)}
+              >
+                <Pin size={11} className="pin-marker-icon" />
+                <span>{badgeText}</span>
+              </button>
+            );
+          })}
+
+          {/* Floating Pin Note Editor / Reader Card */}
+          {pinDraft && (
+            <div
+              className={`pin-note-popover ${
+                (pinDraft.y / naturalHeight) * displayHeight < 210
+                  ? 'place-below'
+                  : 'place-above'
+              }`}
+              data-testid="pin-note-popover"
+              style={{
+                left: `${Math.max(
+                  150,
+                  Math.min(
+                    displayWidth - 150,
+                    (pinDraft.x / naturalWidth) * displayWidth
+                  )
+                )}px`,
+                top: `${(pinDraft.y / naturalHeight) * displayHeight}px`,
+              }}
+              onPointerDown={(e) => e.stopPropagation()}
+            >
+              {isReadOnly ? (
+                <div className="pin-popover-readonly">
+                  <div className="pin-popover-header">
+                    <span
+                      className="pin-popover-badge"
+                      style={{ backgroundColor: pinDraft.color }}
+                    >
+                      {pinDraft.evidenceLabel || 'Ghi chú'}
+                    </span>
+                    <strong className="pin-readonly-term">
+                      {pinDraft.term || 'Ghi chú đính kèm'}
+                    </strong>
+                    <button
+                      type="button"
+                      className="popover-close-btn"
+                      onClick={() => setPinDraft(null)}
+                      aria-label="Đóng ghi chú"
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                  <p className="pin-readonly-body">{pinDraft.note}</p>
+                </div>
+              ) : (
+                <form
+                  className="pin-popover-form"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!pinDraft.note.trim()) return;
+                    const noteId =
+                      pinDraft.id ||
+                      `pin-${Date.now()}-${Math.random()
+                        .toString(36)
+                        .slice(2, 7)}`;
+                    onUpsertPinNote({
+                      id: noteId,
+                      x: pinDraft.x,
+                      y: pinDraft.y,
+                      note: pinDraft.note.trim(),
+                      term: pinDraft.term.trim() || undefined,
+                      evidenceLabel: pinDraft.evidenceLabel.trim() || undefined,
+                      color: pinDraft.color,
+                    });
+                    clearPinFlashGlow();
+                    setPinDraft(null);
+                  }}
+                >
+                  <div className="pin-popover-header">
+                    <div className="pin-swatches-row">
+                      {PIN_NOTE_SWATCHES.map((hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          className={`inspector-swatch-btn ${
+                            pinDraft.color.toLowerCase() === hex.toLowerCase()
+                              ? 'is-selected'
+                              : ''
+                          }`}
+                          style={{ backgroundColor: hex }}
+                          title="Chọn màu ghim"
+                          onClick={() =>
+                            setPinDraft((prev) =>
+                              prev ? { ...prev, color: hex } : prev
+                            )
+                          }
+                        />
+                      ))}
+                    </div>
+
+                    <select
+                      className="pin-tag-select"
+                      data-testid="select-pin-evidence-tag"
+                      value={pinDraft.evidenceLabel}
+                      onChange={(e) =>
+                        setPinDraft((prev) =>
+                          prev
+                            ? { ...prev, evidenceLabel: e.target.value }
+                            : prev
+                        )
+                      }
+                      aria-label="Nhãn câu hỏi cho ghim"
+                    >
+                      <option value="">Từ vựng / Note</option>
+                      {PIN_EVIDENCE_TAGS.map((tag) => (
+                        <option key={tag} value={tag}>
+                          Dẫn chứng {tag}
+                        </option>
+                      ))}
+                    </select>
+
+                    <button
+                      type="button"
+                      className="popover-close-btn"
+                      data-testid="btn-cancel-pin-note"
+                      onClick={() => {
+                        clearPinFlashGlow();
+                        setPinDraft(null);
+                      }}
+                      aria-label="Đóng ghi chú"
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+
+                  <input
+                    type="text"
+                    className="pin-term-input"
+                    data-testid="input-pin-term"
+                    value={pinDraft.term}
+                    onChange={(e) =>
+                      setPinDraft((prev) =>
+                        prev ? { ...prev, term: e.target.value } : prev
+                      )
+                    }
+                    placeholder="Từ khóa / cụm cần chú ý (tùy chọn)..."
+                  />
+
+                  <textarea
+                    className="pin-body-textarea"
+                    data-testid="input-pin-note"
+                    rows={2}
+                    value={pinDraft.note}
+                    onChange={(e) =>
+                      setPinDraft((prev) =>
+                        prev ? { ...prev, note: e.target.value } : prev
+                      )
+                    }
+                    placeholder="Nhập nghĩa từ mới, giải thích đáp án hoặc ghi chú..."
+                    autoFocus
+                  />
+
+                  <div className="pin-popover-footer">
+                    {pinDraft.id && (
+                      <button
+                        type="button"
+                        className="popover-action-btn is-danger"
+                        data-testid="btn-delete-pin-note"
+                        onClick={() => {
+                          if (pinDraft.id) {
+                            onDeletePinNote(pinDraft.id);
+                          }
+                          clearPinFlashGlow();
+                          setPinDraft(null);
+                        }}
+                      >
+                        <Trash2 size={13} />
+                        <span>Xóa ghim</span>
+                      </button>
+                    )}
+                    <button
+                      type="submit"
+                      className="popover-action-btn is-primary"
+                      data-testid="btn-save-pin-note"
+                      disabled={!pinDraft.note.trim()}
+                    >
+                      <Check size={13} />
+                      <span>{pinDraft.id ? 'Lưu sửa' : 'Lưu ghim'}</span>
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Layer 6: Teacher Live Laser Pointer */}
         {laserPointer &&
           laserPointer.active &&
           laserPointer.pageId === page.id && (
@@ -1834,5 +2307,74 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
           )}
       </div>
     </div>
+
+    {/* Compact Sticky Notes Tray below PDF/Image viewport */}
+    {pinNotes.length > 0 && (
+      <div
+        className="pdf-notes-tray"
+        data-testid="pdf-notes-tray"
+        onPointerDown={() => onFocusPane?.()}
+      >
+        <div className="pdf-notes-tray-header">
+          <StickyNote size={13} />
+          <span>
+            Ghi chú trên trang ({pinNotes.length}) — bấm để xem, phát sáng &amp;
+            sửa
+          </span>
+        </div>
+        <div className="pdf-notes-chips">
+          {pinNotes.map((pin, idx) => {
+            const isSelected = pinDraft?.id === pin.id;
+            return (
+              <div
+                key={pin.id}
+                role="button"
+                tabIndex={0}
+                className={`pdf-note-chip is-clickable ${
+                  isSelected ? 'is-selected' : ''
+                }`}
+                data-testid="pdf-note-chip"
+                onClick={() => openExistingPinEditor(pin, true)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    openExistingPinEditor(pin, true);
+                  }
+                }}
+                title="Bấm để cuộn & phát sáng ghim này trên trang PDF"
+              >
+                <span
+                  className="pdf-note-chip-badge"
+                  style={{ backgroundColor: pin.color }}
+                >
+                  {pin.evidenceLabel?.trim() || `#${idx + 1}`}
+                </span>
+                {pin.term && <strong>{pin.term}:</strong>}
+                <span className="pdf-note-chip-text">{pin.note}</span>
+                {!isReadOnly && (
+                  <Pencil size={11} className="chip-edit-icon" />
+                )}
+                {!isReadOnly && (
+                  <button
+                    type="button"
+                    className="chip-remove-btn"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (pinDraft?.id === pin.id) setPinDraft(null);
+                      clearPinFlashGlow();
+                      onDeletePinNote(pin.id);
+                    }}
+                    aria-label="Xóa ghim ghi chú"
+                  >
+                    <X size={12} />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    )}
+  </div>
   );
 };
