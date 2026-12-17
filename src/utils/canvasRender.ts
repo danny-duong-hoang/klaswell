@@ -12,6 +12,7 @@ import type {
   WorkSnapshot,
   WorksheetPage,
 } from '../types';
+import { buildAnnotatedParagraphs } from './readingTextLogic';
 
 export type LockedAxis = 'x' | 'y';
 
@@ -324,6 +325,277 @@ export function renderCompositePageCanvas(
   return exportCanvas;
 }
 
+function wrapWordsToWidth(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number
+): string[] {
+  const words = text.split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [''];
+  const lines: string[] = [];
+  let current = words[0];
+  for (let i = 1; i < words.length; i++) {
+    const candidate = `${current} ${words[i]}`;
+    if (ctx.measureText(candidate).width <= maxWidth) {
+      current = candidate;
+    } else {
+      lines.push(current);
+      current = words[i];
+    }
+  }
+  lines.push(current);
+  return lines;
+}
+
+/**
+ * Renders an interactive Reading / Questions Text page (with highlights, evidence underlines,
+ * vocabulary notes, and typed question answers) onto an A4-proportioned export canvas.
+ */
+export function renderTextPageToCanvas(
+  page: WorksheetPage,
+  snapshot: WorkSnapshot
+): HTMLCanvasElement {
+  const doc = page.textDoc ?? {
+    kind: 'passage' as const,
+    title: page.name,
+    body: '',
+  };
+  const width = page.naturalWidth || 1000;
+  const annotations = snapshot.textAnnotations ?? [];
+  const answers = snapshot.questionAnswers ?? {};
+  const paragraphs = buildAnnotatedParagraphs(doc.body, annotations);
+
+  // Estimate height dynamically so long passages or Q&A lists never clip
+  const estimatedBodyLines = Math.max(
+    18,
+    Math.ceil(doc.body.length / 65) + paragraphs.length * 1.3
+  );
+  const questionsCount = doc.questions?.length ?? 0;
+  const vocabNotes = annotations.filter(
+    (a) => a.kind === 'vocab' && a.note?.trim()
+  );
+  const dynamicHeight = Math.max(
+    page.naturalHeight || 1414,
+    240 +
+      Math.ceil(estimatedBodyLines * 34) +
+      questionsCount * 150 +
+      vocabNotes.length * 42
+  );
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = dynamicHeight;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Could not create 2D context for text page export.');
+  }
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, width, dynamicHeight);
+
+  const padX = 64;
+  const maxWidth = width - padX * 2;
+  let cursorY = 64;
+
+  // Header badge + Title
+  ctx.font = `700 14px ${WORKSHEET_FONT_FAMILY}`;
+  ctx.fillStyle = '#2563eb';
+  ctx.fillText(
+    doc.kind === 'questions' ? 'READING QUESTIONS' : 'READING PASSAGE',
+    padX,
+    cursorY
+  );
+  cursorY += 34;
+
+  ctx.font = `800 28px ${WORKSHEET_FONT_FAMILY}`;
+  ctx.fillStyle = '#0f172a';
+  for (const titleLine of wrapWordsToWidth(ctx, doc.title, maxWidth)) {
+    ctx.fillText(titleLine, padX, cursorY);
+    cursorY += 36;
+  }
+
+  ctx.strokeStyle = '#e2e8f0';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(padX, cursorY + 4);
+  ctx.lineTo(width - padX, cursorY + 4);
+  ctx.stroke();
+  cursorY += 36;
+
+  // Body paragraphs with token-level highlights, underlines & badges
+  const bodyFontSize = 20;
+  const lineHeight = 34;
+  ctx.font = `500 ${bodyFontSize}px ${WORKSHEET_FONT_FAMILY}`;
+
+  for (const para of paragraphs) {
+    if (para.isEmpty) {
+      cursorY += 16;
+      continue;
+    }
+    let cursorX = padX;
+
+    for (const seg of para.segments) {
+      const tokens = seg.text.split(/(\s+)/).filter((t) => t.length > 0);
+      for (const token of tokens) {
+        const isSpace = /^\s+$/.test(token);
+        const tokenWidth = ctx.measureText(token).width;
+        if (!isSpace && cursorX + tokenWidth > width - padX && cursorX > padX) {
+          cursorX = padX;
+          cursorY += lineHeight;
+        }
+        if (isSpace && cursorX === padX) {
+          continue;
+        }
+
+        if (seg.highlight) {
+          ctx.save();
+          ctx.globalAlpha = 0.34;
+          ctx.fillStyle = seg.highlight.color;
+          ctx.fillRect(cursorX, cursorY - 20, tokenWidth, 26);
+          ctx.restore();
+        }
+
+        if (seg.underline) {
+          ctx.save();
+          ctx.strokeStyle = seg.underline.color;
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.moveTo(cursorX, cursorY + 5);
+          ctx.lineTo(cursorX + tokenWidth, cursorY + 5);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        if (seg.vocab) {
+          ctx.save();
+          ctx.setLineDash([3, 3]);
+          ctx.strokeStyle = seg.vocab.color;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(cursorX, cursorY + 7);
+          ctx.lineTo(cursorX + tokenWidth, cursorY + 7);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        ctx.fillStyle = '#0f172a';
+        ctx.font = `500 ${bodyFontSize}px ${WORKSHEET_FONT_FAMILY}`;
+        ctx.fillText(token, cursorX, cursorY);
+        cursorX += tokenWidth;
+      }
+
+      for (const ev of seg.endingEvidence) {
+        const label = `[${ev.evidenceLabel}]`;
+        ctx.save();
+        ctx.font = `700 13px ${WORKSHEET_FONT_FAMILY}`;
+        const lw = ctx.measureText(label).width + 6;
+        if (cursorX + lw > width - padX) {
+          cursorX = padX;
+          cursorY += lineHeight;
+        }
+        ctx.fillStyle = ev.color;
+        ctx.fillText(label, cursorX + 2, cursorY - 4);
+        cursorX += lw;
+        ctx.restore();
+      }
+    }
+
+    cursorY += lineHeight + 10;
+  }
+
+  // Questions & Student Answers section
+  if (doc.questions && doc.questions.length > 0) {
+    cursorY += 16;
+    for (const q of doc.questions) {
+      ctx.font = `700 19px ${WORKSHEET_FONT_FAMILY}`;
+      ctx.fillStyle = '#0f172a';
+      const promptLines = wrapWordsToWidth(
+        ctx,
+        `${q.numberLabel}. ${q.prompt}`,
+        maxWidth
+      );
+      for (const pl of promptLines) {
+        ctx.fillText(pl, padX, cursorY);
+        cursorY += 28;
+      }
+
+      const ansText = (answers[q.id] ?? '').trim() || '(Chưa trả lời)';
+      ctx.font = `600 18px ${WORKSHEET_FONT_FAMILY}`;
+      const ansLines = wrapWordsToWidth(ctx, ansText, maxWidth - 28);
+      const boxHeight = Math.max(48, ansLines.length * 26 + 18);
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 1.5;
+      ctx.fillRect(padX, cursorY - 12, maxWidth, boxHeight);
+      ctx.strokeRect(padX, cursorY - 12, maxWidth, boxHeight);
+
+      ctx.fillStyle = (answers[q.id] ?? '').trim() ? '#1d4ed8' : '#94a3b8';
+      ansLines.forEach((al, idx) => {
+        ctx.fillText(al, padX + 14, cursorY + 12 + idx * 26);
+      });
+      cursorY += boxHeight + 24;
+    }
+  }
+
+  // Vocabulary Notes glossary footer
+  if (vocabNotes.length > 0) {
+    cursorY += 18;
+    ctx.font = `800 18px ${WORKSHEET_FONT_FAMILY}`;
+    ctx.fillStyle = '#1e293b';
+    ctx.fillText('Ghi chú từ vựng (Vocabulary Notes):', padX, cursorY);
+    cursorY += 28;
+
+    ctx.font = `500 16px ${WORKSHEET_FONT_FAMILY}`;
+    for (const v of vocabNotes) {
+      const word = doc.body.slice(v.start, v.end).replace(/\s+/g, ' ').trim();
+      const entryLines = wrapWordsToWidth(
+        ctx,
+        `• ${word}: ${v.note}`,
+        maxWidth
+      );
+      ctx.fillStyle = '#334155';
+      for (const el of entryLines) {
+        ctx.fillText(el, padX + 8, cursorY);
+        cursorY += 24;
+      }
+    }
+  }
+
+  return canvas;
+}
+
+export function renderAnyWorksheetPageCanvas(
+  page: WorksheetPage,
+  snapshot: WorkSnapshot
+): HTMLCanvasElement {
+  if (page.pageKind === 'text') {
+    return renderTextPageToCanvas(page, snapshot);
+  }
+  return renderCompositePageCanvas(
+    page.imageElement,
+    page.naturalWidth,
+    page.naturalHeight,
+    snapshot
+  );
+}
+
+export async function exportPageToPngBlob(
+  page: WorksheetPage,
+  snapshot: WorkSnapshot
+): Promise<Blob> {
+  const exportCanvas = renderAnyWorksheetPageCanvas(page, snapshot);
+  return new Promise<Blob>((resolve, reject) => {
+    exportCanvas.toBlob((blob) => {
+      if (blob) {
+        resolve(blob);
+      } else {
+        reject(new Error('Failed to generate PNG image.'));
+      }
+    }, 'image/png');
+  });
+}
+
 /**
  * Exports a single worksheet page to a full-resolution PNG Blob.
  */
@@ -365,31 +637,33 @@ export async function exportAllPagesToPdfBlob(
 
   const { jsPDF } = await import('jspdf');
   const first = pages[0];
+  const firstCanvas = renderAnyWorksheetPageCanvas(
+    first,
+    getSnapshot(first.id)
+  );
   const firstOrientation =
-    first.naturalWidth > first.naturalHeight ? 'landscape' : 'portrait';
+    firstCanvas.width > firstCanvas.height ? 'landscape' : 'portrait';
 
   const pdf = new jsPDF({
     orientation: firstOrientation,
     unit: 'px',
-    format: [first.naturalWidth, first.naturalHeight],
+    format: [firstCanvas.width, firstCanvas.height],
     hotfixes: ['px_scaling'],
     compress: true,
   });
 
   for (let i = 0; i < pages.length; i++) {
     const page = pages[i];
+    const canvas =
+      i === 0
+        ? firstCanvas
+        : renderAnyWorksheetPageCanvas(page, getSnapshot(page.id));
     if (i > 0) {
       const orientation =
-        page.naturalWidth > page.naturalHeight ? 'landscape' : 'portrait';
-      pdf.addPage([page.naturalWidth, page.naturalHeight], orientation);
+        canvas.width > canvas.height ? 'landscape' : 'portrait';
+      pdf.addPage([canvas.width, canvas.height], orientation);
     }
 
-    const canvas = renderCompositePageCanvas(
-      page.imageElement,
-      page.naturalWidth,
-      page.naturalHeight,
-      getSnapshot(page.id)
-    );
     // High-quality JPEG keeps 20+ page exam PDFs compact (~4-8MB instead of 80MB) while staying razor sharp
     const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
     pdf.addImage(
@@ -397,8 +671,8 @@ export async function exportAllPagesToPdfBlob(
       'JPEG',
       0,
       0,
-      page.naturalWidth,
-      page.naturalHeight,
+      canvas.width,
+      canvas.height,
       undefined,
       'FAST'
     );

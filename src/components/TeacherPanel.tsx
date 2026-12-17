@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import {
+  BookOpenText,
   FileAudio,
   FilePlus2,
   ImagePlus,
@@ -20,6 +21,7 @@ interface TeacherPanelProps {
   onUploadWorksheets: (files: File[], append: boolean) => void;
   onUploadAudio: (file: File) => void;
   onRemoveAudio: () => void;
+  onOpenCreateReadingText?: () => void;
   onEnterStudentFullscreen?: () => void;
   onClosePanel?: () => void;
   variant: 'onboarding' | 'drawer';
@@ -34,6 +36,7 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
   onUploadWorksheets,
   onUploadAudio,
   onRemoveAudio,
+  onOpenCreateReadingText,
   onEnterStudentFullscreen,
   onClosePanel,
   variant,
@@ -153,9 +156,9 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
             <ImagePlus size={26} />
           </div>
           <div className="upload-card-body">
-            <h3>1. Đề bài PDF hoặc Ảnh (Bắt buộc)</h3>
+            <h3>1. Đề bài PDF / Ảnh hoặc Bài đọc Text (Bắt buộc)</h3>
             <p className="upload-hint">
-              Hỗ trợ <strong>PDF nhiều trang</strong>, <strong>PNG</strong> hoặc <strong>JPEG</strong> (chọn 1 hoặc nhiều ảnh cùng lúc).
+              Tải lên <strong>PDF nhiều trang</strong>, <strong>PNG / JPEG</strong> hoặc soạn <strong>Bài đọc &amp; Câu hỏi tương tác (Text)</strong> hỗ trợ bôi Highlight, gạch chân dẫn chứng &amp; gắn Note từ vựng.
             </p>
             {hasPages && activePage ? (
               <div
@@ -168,7 +171,9 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
                     : activePage.name}
                 </span>
                 <span className="file-meta">
-                  {activePage.naturalWidth} × {activePage.naturalHeight} px
+                  {activePage.pageKind === 'text'
+                    ? 'Văn bản tương tác'
+                    : `${activePage.naturalWidth} × ${activePage.naturalHeight} px`}
                 </span>
               </div>
             ) : (
@@ -196,6 +201,22 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
                 {hasPages ? 'Đổi đề khác (PDF/Ảnh)' : 'Tải đề bài (PDF/PNG/JPEG)'}
               </span>
             </button>
+
+            {onOpenCreateReadingText && (
+              <button
+                type="button"
+                className="upload-append-btn is-reading-btn"
+                data-testid="btn-open-reading-creator"
+                disabled={Boolean(loadingStatus)}
+                onClick={onOpenCreateReadingText}
+                title="Soạn trang Bài đọc & Câu hỏi tương tác bằng chữ (Text)"
+              >
+                <BookOpenText size={16} />
+                <span>
+                  {hasPages ? '+ Thêm bài đọc Text' : 'Soạn bài đọc Text'}
+                </span>
+              </button>
+            )}
 
             {hasPages && (
               <>

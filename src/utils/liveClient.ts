@@ -4,10 +4,15 @@ import type {
   DashboardRoomItem,
   LiveRole,
   ParticipantInfo,
+  ReadingTextDocument,
   RemotePageMeta,
   RoomSummary,
   WorksheetPage,
 } from '../types';
+import {
+  TEXT_PAGE_CONTENT_TYPE,
+  createTextWorksheetPage,
+} from './readingTextLogic';
 
 const AUDIO_CHUNK_SIZE = 3_500_000; // 3.5 MB per chunk (< 8 MB SQLite row limit)
 const STORAGE_TEACHER_TOKENS_KEY = 'klaswell.live.teacherTokens.v1';
@@ -253,6 +258,14 @@ export async function joinLiveRoom(params: {
 export async function serializePageToImageBlob(
   page: WorksheetPage
 ): Promise<{ blob: Blob; contentType: string }> {
+  if (page.pageKind === 'text' && page.textDoc) {
+    const jsonBytes = JSON.stringify(page.textDoc);
+    return {
+      blob: new Blob([jsonBytes], { type: TEXT_PAGE_CONTENT_TYPE }),
+      contentType: TEXT_PAGE_CONTENT_TYPE,
+    };
+  }
+
   const canvas = document.createElement('canvas');
   canvas.width = page.naturalWidth;
   canvas.height = page.naturalHeight;
@@ -464,6 +477,26 @@ export async function loadRemoteRoomPages(
   const loaded = await Promise.all(
     sorted.map(async (meta) => {
       const url = buildPageImageUrl(code, meta.id, assetsVersion);
+
+      if (meta.contentType && meta.contentType.includes('json')) {
+        const res = await fetch(url);
+        if (!res.ok) {
+          throw new Error(
+            `Không tải được trang văn bản "${meta.name}" từ phòng học.`
+          );
+        }
+        const textDoc = (await res.json()) as ReadingTextDocument;
+        const page = createTextWorksheetPage({
+          id: meta.id,
+          sourcePageNumber: meta.sourcePageNumber,
+          textDoc,
+        });
+        return {
+          ...page,
+          enginePreset: meta.enginePreset || 'all',
+        } satisfies WorksheetPage;
+      }
+
       const img = await new Promise<HTMLImageElement>((resolve, reject) => {
         const image = new Image();
         image.crossOrigin = 'anonymous';
@@ -481,6 +514,7 @@ export async function loadRemoteRoomPages(
         imageElement: img,
         sourcePageNumber: meta.sourcePageNumber,
         enginePreset: meta.enginePreset || 'all',
+        pageKind: 'image',
       } satisfies WorksheetPage;
     })
   );

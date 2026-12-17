@@ -3,9 +3,11 @@ import type {
   LineItem,
   StampItem,
   StrokeItem,
+  TextAnnotationItem,
   TextItem,
   WorkSnapshot,
 } from '../types';
+import { upsertTextAnnotation } from '../utils/readingTextLogic';
 
 export interface PageHistoryEntry {
   past: WorkSnapshot[];
@@ -18,7 +20,28 @@ export const EMPTY_WORK_SNAPSHOT: WorkSnapshot = {
   lines: [],
   stamps: [],
   texts: [],
+  textAnnotations: [],
+  questionAnswers: {},
 };
+
+function normalizeWorkSnapshot(
+  raw?: Partial<WorkSnapshot> | null
+): WorkSnapshot {
+  if (!raw) return EMPTY_WORK_SNAPSHOT;
+  return {
+    strokes: Array.isArray(raw.strokes) ? raw.strokes : [],
+    lines: Array.isArray(raw.lines) ? raw.lines : [],
+    stamps: Array.isArray(raw.stamps) ? raw.stamps : [],
+    texts: Array.isArray(raw.texts) ? raw.texts : [],
+    textAnnotations: Array.isArray(raw.textAnnotations)
+      ? raw.textAnnotations
+      : [],
+    questionAnswers:
+      raw.questionAnswers && typeof raw.questionAnswers === 'object'
+        ? raw.questionAnswers
+        : {},
+  };
+}
 
 const DEFAULT_PAGE_HISTORY: PageHistoryEntry = {
   past: [],
@@ -84,6 +107,32 @@ function snapshotsEqual(a: WorkSnapshot, b: WorkSnapshot): boolean {
       return false;
     }
   }
+  const annA = a.textAnnotations ?? [];
+  const annB = b.textAnnotations ?? [];
+  if (annA.length !== annB.length) return false;
+  for (let i = 0; i < annA.length; i++) {
+    const aa = annA[i];
+    const ab = annB[i];
+    if (
+      aa.id !== ab.id ||
+      aa.start !== ab.start ||
+      aa.end !== ab.end ||
+      aa.kind !== ab.kind ||
+      aa.color !== ab.color ||
+      (aa.evidenceLabel ?? '') !== (ab.evidenceLabel ?? '') ||
+      (aa.note ?? '') !== (ab.note ?? '')
+    ) {
+      return false;
+    }
+  }
+  const ansA = a.questionAnswers ?? {};
+  const ansB = b.questionAnswers ?? {};
+  const keysA = Object.keys(ansA);
+  const keysB = Object.keys(ansB);
+  if (keysA.length !== keysB.length) return false;
+  for (const k of keysA) {
+    if ((ansA[k] ?? '') !== (ansB[k] ?? '')) return false;
+  }
   return true;
 }
 
@@ -103,7 +152,11 @@ export function snapshotHasWork(snapshot: WorkSnapshot): boolean {
     snapshot.strokes.length > 0 ||
     snapshot.lines.length > 0 ||
     snapshot.stamps.length > 0 ||
-    snapshot.texts.some((t) => t.text.trim().length > 0)
+    snapshot.texts.some((t) => t.text.trim().length > 0) ||
+    (snapshot.textAnnotations?.length ?? 0) > 0 ||
+    Object.values(snapshot.questionAnswers ?? {}).some(
+      (val) => val.trim().length > 0
+    )
   );
 }
 
@@ -474,7 +527,7 @@ export function useWorkHistory() {
       for (const [pageId, snapshot] of Object.entries(snapshotsByPage)) {
         next[pageId] = {
           past: [],
-          present: snapshot ?? EMPTY_WORK_SNAPSHOT,
+          present: normalizeWorkSnapshot(snapshot),
           future: [],
         };
       }
@@ -485,11 +538,58 @@ export function useWorkHistory() {
 
   const applyRemotePageSnapshot = useCallback(
     (pageId: string, snapshot: WorkSnapshot) => {
+      const normalized = normalizeWorkSnapshot(snapshot);
       updatePageEntry(pageId, (prev) => {
-        if (snapshotsEqual(prev.present, snapshot)) return prev;
+        if (snapshotsEqual(prev.present, normalized)) return prev;
         return {
           ...prev,
-          present: snapshot,
+          present: normalized,
+        };
+      });
+    },
+    [updatePageEntry]
+  );
+
+  const upsertPageTextAnnotation = useCallback(
+    (pageId: string, annotation: TextAnnotationItem) => {
+      commitDiscreteChange(pageId, (curr) => ({
+        ...curr,
+        textAnnotations: upsertTextAnnotation(
+          curr.textAnnotations ?? [],
+          annotation
+        ),
+      }));
+    },
+    [commitDiscreteChange]
+  );
+
+  const deletePageTextAnnotation = useCallback(
+    (pageId: string, annotationId: string) => {
+      commitDiscreteChange(pageId, (curr) => ({
+        ...curr,
+        textAnnotations: (curr.textAnnotations ?? []).filter(
+          (a) => a.id !== annotationId
+        ),
+      }));
+    },
+    [commitDiscreteChange]
+  );
+
+  const updatePageQuestionAnswerLive = useCallback(
+    (pageId: string, questionId: string, value: string) => {
+      updatePageEntry(pageId, (prev) => {
+        if (!gestureBasesRef.current[pageId]) {
+          gestureBasesRef.current[pageId] = stripEmptyTexts(prev.present, null);
+        }
+        return {
+          ...prev,
+          present: {
+            ...prev.present,
+            questionAnswers: {
+              ...(prev.present.questionAnswers ?? {}),
+              [questionId]: value,
+            },
+          },
         };
       });
     },
@@ -556,6 +656,9 @@ export function useWorkHistory() {
     updateTextLive,
     commitTextChange,
     deleteText,
+    upsertPageTextAnnotation,
+    deletePageTextAnnotation,
+    updatePageQuestionAnswerLive,
     undoPage,
     redoPage,
     clearPage,

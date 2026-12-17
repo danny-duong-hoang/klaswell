@@ -20,6 +20,8 @@ import { ConfirmModal } from './components/ConfirmModal';
 import { LiveClassroomBar } from './components/LiveClassroomBar';
 import { LiveClassroomModal } from './components/LiveClassroomModal';
 import { PageNavigationBar } from './components/PageNavigationBar';
+import { ReadingPageModal } from './components/ReadingPageModal';
+import { ReadingTextStage } from './components/ReadingTextStage';
 import { SettingsModal } from './components/SettingsModal';
 import { StudentToolbar } from './components/StudentToolbar';
 import { TeacherPanel } from './components/TeacherPanel';
@@ -45,15 +47,17 @@ import type {
   ColourOption,
   EnginePresetId,
   LaserPointerState,
+  ReadingTextDocument,
   RoomSummary,
   ToolType,
   WorksheetPage,
 } from './types';
 import {
   exportAllPagesToPdfBlob,
-  exportWorksheetToPngBlob,
+  exportPageToPngBlob,
 } from './utils/canvasRender';
 import { loadAudioFile, loadWorksheetFiles } from './utils/fileLoaders';
+import { createTextWorksheetPage } from './utils/readingTextLogic';
 import {
   buildRoomAudioUrl,
   createLiveRoom,
@@ -168,6 +172,10 @@ export const App: React.FC = () => {
     return cleanPath === '/dashboard' || viewParam === 'dashboard';
   });
   const [showLiveModal, setShowLiveModal] = useState<boolean>(false);
+  const [showReadingCreatorModal, setShowReadingCreatorModal] =
+    useState<boolean>(false);
+  const [editingReadingPage, setEditingReadingPage] =
+    useState<WorksheetPage | null>(null);
   const [liveModalTab, setLiveModalTab] = useState<'create' | 'join'>('create');
   const [initialJoinCode, setInitialJoinCode] = useState<string>('');
   const [liveBusy, setLiveBusy] = useState<boolean>(false);
@@ -227,6 +235,9 @@ export const App: React.FC = () => {
     updateTextLive,
     commitTextChange,
     deleteText,
+    upsertPageTextAnnotation,
+    deletePageTextAnnotation,
+    updatePageQuestionAnswerLive,
     undoPage,
     redoPage,
     clearPage,
@@ -897,7 +908,7 @@ export const App: React.FC = () => {
       clearSelectionAndFlush();
       setPages((prev) => {
         const removed = prev.find((p) => p.id === pageId);
-        if (removed) {
+        if (removed && removed.url.startsWith('blob:')) {
           URL.revokeObjectURL(removed.url);
           pageUrlsRef.current = pageUrlsRef.current.filter(
             (u) => u !== removed.url
@@ -1213,12 +1224,7 @@ export const App: React.FC = () => {
     setIsExporting(true);
     try {
       const snapshot = getPageSnapshot(focusedPage.id);
-      const blob = await exportWorksheetToPngBlob(
-        focusedPage.imageElement,
-        focusedPage.naturalWidth,
-        focusedPage.naturalHeight,
-        snapshot
-      );
+      const blob = await exportPageToPngBlob(focusedPage, snapshot);
       const baseName =
         focusedPage.name.replace(/\.[^.]+$/, '').replace(/\s+/g, '-') ||
         'worksheet';
@@ -1521,6 +1527,41 @@ export const App: React.FC = () => {
         ? teacherLocalLaser
         : remoteLaserPointer;
 
+    if (page.pageKind === 'text') {
+      const canEditDoc = !liveSession || liveSession.role === 'teacher';
+      return (
+        <ReadingTextStage
+          key={`${slot}-${pid}`}
+          page={page}
+          paneLabel={paneLabel}
+          isFocusedPane={isFocused}
+          onFocusPane={focusThisPane}
+          selectedColour={selectedColour}
+          activeGlobalTool={effectiveTool}
+          zoomFactor={zoomFactor}
+          snapshot={getPageSnapshot(pid)}
+          onUpsertAnnotation={(ann) => upsertPageTextAnnotation(pid, ann)}
+          onDeleteAnnotation={(annId) => deletePageTextAnnotation(pid, annId)}
+          onUpdateQuestionAnswerLive={(qId, val) =>
+            updatePageQuestionAnswerLive(pid, qId, val)
+          }
+          onFlushPendingGesture={() => flushPendingGesture(pid)}
+          isReadOnly={isStageReadOnly}
+          isLaserMode={liveSession?.role === 'teacher' && isLaserMode}
+          laserPointer={liveSession ? activeLaser : null}
+          onLaserMove={handleLaserMove}
+          onEditPageContent={
+            canEditDoc
+              ? () => {
+                  setEditingReadingPage(page);
+                  setShowReadingCreatorModal(true);
+                }
+              : undefined
+          }
+        />
+      );
+    }
+
     return (
       <WorksheetStage
         key={`${slot}-${pid}`}
@@ -1610,6 +1651,66 @@ export const App: React.FC = () => {
       });
     },
     [connectToRoom]
+  );
+
+  const handleSaveReadingPages = useCallback(
+    (params: {
+      documents: ReadingTextDocument[];
+      openInSplitView: boolean;
+      editingPageId?: string;
+    }) => {
+      if (params.editingPageId && params.documents[0]) {
+        const updatedDoc = params.documents[0];
+        setPages((prev) =>
+          prev.map((p) =>
+            p.id === params.editingPageId
+              ? {
+                  ...p,
+                  name: updatedDoc.title.trim() || p.name,
+                  textDoc: updatedDoc,
+                }
+              : p
+          )
+        );
+        if (liveSession?.role === 'teacher') {
+          setHasLocalUnsyncedAssets(true);
+        }
+        return;
+      }
+
+      const prevCount = pages.length;
+      const createdPages = params.documents.map((doc, idx) =>
+        createTextWorksheetPage({
+          sourcePageNumber: prevCount + idx + 1,
+          textDoc: doc,
+        })
+      );
+
+      setPages((prev) => [...prev, ...createdPages]);
+
+      if (createdPages.length >= 2) {
+        setLeftPageIndex(prevCount);
+        setRightPageIndex(prevCount + 1);
+        setIsSplitView(true);
+        setFocusedSlot('left');
+      } else if (createdPages.length === 1) {
+        if (params.openInSplitView && prevCount >= 1) {
+          setLeftPageIndex(focusedPageIndex);
+          setRightPageIndex(prevCount);
+          setIsSplitView(true);
+          setFocusedSlot('left');
+        } else {
+          setLeftPageIndex(prevCount);
+          setFocusedSlot('left');
+        }
+      }
+
+      setIsTeacherDrawerOpen(false);
+      if (liveSession?.role === 'teacher') {
+        setHasLocalUnsyncedAssets(true);
+      }
+    },
+    [pages.length, focusedPageIndex, liveSession?.role]
   );
 
   const leftPage = pages[safeLeftIndex] ?? null;
@@ -1855,6 +1956,10 @@ export const App: React.FC = () => {
             onUploadWorksheets={handleRequestUploadWorksheets}
             onUploadAudio={handleUploadAudio}
             onRemoveAudio={handleRemoveAudio}
+            onOpenCreateReadingText={() => {
+              setEditingReadingPage(null);
+              setShowReadingCreatorModal(true);
+            }}
             variant="onboarding"
           />
         </main>
@@ -1871,6 +1976,10 @@ export const App: React.FC = () => {
                 onUploadWorksheets={handleRequestUploadWorksheets}
                 onUploadAudio={handleUploadAudio}
                 onRemoveAudio={handleRemoveAudio}
+                onOpenCreateReadingText={() => {
+                  setEditingReadingPage(null);
+                  setShowReadingCreatorModal(true);
+                }}
                 onEnterStudentFullscreen={handleEnterStudentFullscreen}
                 onClosePanel={() => setIsTeacherDrawerOpen(false)}
                 variant="drawer"
@@ -2119,6 +2228,18 @@ export const App: React.FC = () => {
         settings={settings}
         onUpdateSettings={setSettings}
         onClose={() => setShowSettingsModal(false)}
+      />
+
+      {/* Interactive Reading & Questions Creator Modal */}
+      <ReadingPageModal
+        isOpen={showReadingCreatorModal}
+        editingPage={editingReadingPage}
+        hasExistingPages={pages.length > 0}
+        onSavePages={handleSaveReadingPages}
+        onClose={() => {
+          setShowReadingCreatorModal(false);
+          setEditingReadingPage(null);
+        }}
       />
 
       {/* Clear Current Page Confirmation Modal */}

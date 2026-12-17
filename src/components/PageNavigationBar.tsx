@@ -104,6 +104,11 @@ export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
               {pages.map((p, idx) => (
                 <option key={p.id} value={idx}>
                   Page {idx + 1} / {pages.length}
+                  {p.pageKind === 'text'
+                    ? p.textDoc?.kind === 'questions'
+                      ? ' (Câu hỏi)'
+                      : ' (Bài đọc)'
+                    : ''}
                   {pageHasWork(p.id) ? ' •' : ''}
                 </option>
               ))}
@@ -164,6 +169,11 @@ export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
                   {pages.map((p, idx) => (
                     <option key={p.id} value={idx}>
                       Page {idx + 1}
+                      {p.pageKind === 'text'
+                        ? p.textDoc?.kind === 'questions'
+                          ? ' (Câu hỏi)'
+                          : ' (Bài đọc)'
+                        : ''}
                       {pageHasWork(p.id) ? ' •' : ''}
                     </option>
                   ))}
@@ -191,60 +201,68 @@ export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
           className="page-teacher-controls"
           data-testid="page-engine-controls"
         >
-          <span className="engine-select-label">
-            Engine trang {activePageIndex + 1}:
-          </span>
-          <div className="select-pill engine-pill">
-            <span className="select-pill-text engine-pill-text">
-              {activeEngineLabel}
+          {activePage.pageKind !== 'text' ? (
+            <>
+              <span className="engine-select-label">
+                Engine trang {activePageIndex + 1}:
+              </span>
+              <div className="select-pill engine-pill">
+                <span className="select-pill-text engine-pill-text">
+                  {activeEngineLabel}
+                </span>
+                <ChevronDown size={15} className="select-pill-chevron" />
+                <select
+                  id="active-page-engine"
+                  className="select-pill-native"
+                  data-testid="page-engine-select"
+                  value={activePage.enginePreset}
+                  onChange={(e) =>
+                    onChangePageEngine(
+                      activePage.id,
+                      e.target.value as EnginePresetId
+                    )
+                  }
+                  aria-label={`Engine trang ${activePageIndex + 1}`}
+                >
+                  {ENGINE_PRESET_LIST.map((preset) => (
+                    <option key={preset.id} value={preset.id}>
+                      {preset.teacherLabel}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {pages.length > 1 && (
+                <button
+                  type="button"
+                  className="page-mini-action-btn"
+                  data-testid="btn-apply-engine-all"
+                  onClick={() =>
+                    onApplyEngineToAllPages(activePage.enginePreset)
+                  }
+                  title="Áp dụng chế độ Engine này cho toàn bộ các trang"
+                >
+                  Áp dụng mọi trang
+                </button>
+              )}
+            </>
+          ) : (
+            <span className="engine-select-label">
+              Trang {activePageIndex + 1}: Văn bản tương tác
             </span>
-            <ChevronDown size={15} className="select-pill-chevron" />
-            <select
-              id="active-page-engine"
-              className="select-pill-native"
-              data-testid="page-engine-select"
-              value={activePage.enginePreset}
-              onChange={(e) =>
-                onChangePageEngine(
-                  activePage.id,
-                  e.target.value as EnginePresetId
-                )
-              }
-              aria-label={`Engine trang ${activePageIndex + 1}`}
-            >
-              {ENGINE_PRESET_LIST.map((preset) => (
-                <option key={preset.id} value={preset.id}>
-                  {preset.teacherLabel}
-                </option>
-              ))}
-            </select>
-          </div>
+          )}
 
           {pages.length > 1 && (
-            <>
-              <button
-                type="button"
-                className="page-mini-action-btn"
-                data-testid="btn-apply-engine-all"
-                onClick={() =>
-                  onApplyEngineToAllPages(activePage.enginePreset)
-                }
-                title="Áp dụng chế độ Engine này cho toàn bộ các trang"
-              >
-                Áp dụng mọi trang
-              </button>
-
-              <button
-                type="button"
-                className="page-mini-action-btn danger"
-                data-testid="btn-remove-current-page"
-                onClick={() => onRemovePage(activePage.id)}
-                title="Xóa trang hiện tại (ví dụ: Blank Page trong PDF)"
-              >
-                <Trash2 size={14} />
-                <span>Xóa trang này</span>
-              </button>
-            </>
+            <button
+              type="button"
+              className="page-mini-action-btn danger"
+              data-testid="btn-remove-current-page"
+              onClick={() => onRemovePage(activePage.id)}
+              title="Xóa trang hiện tại (ví dụ: Blank Page trong PDF)"
+            >
+              <Trash2 size={14} />
+              <span>Xóa trang này</span>
+            </button>
           )}
         </div>
       )}

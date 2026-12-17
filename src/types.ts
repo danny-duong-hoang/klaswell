@@ -105,11 +105,45 @@ export interface TextItem {
   isLetterBox?: boolean;
 }
 
+export type TextAnnotationKind = 'highlight' | 'underline' | 'vocab';
+
+export interface TextAnnotationItem {
+  id: string;
+  /** Character start offset [0..body.length) in textDoc.body */
+  start: number;
+  /** Character end offset (start < end <= body.length) */
+  end: number;
+  kind: TextAnnotationKind;
+  /** Hex colour for highlight fill or underline/vocab accent */
+  color: string;
+  /** Optional evidence label such as "Q1", "Q2" */
+  evidenceLabel?: string;
+  /** Optional vocabulary meaning / note */
+  note?: string;
+}
+
+export interface ReadingQuestionItem {
+  id: string;
+  numberLabel: string;
+  prompt: string;
+}
+
+export interface ReadingTextDocument {
+  kind: 'passage' | 'questions';
+  title: string;
+  body: string;
+  questions?: ReadingQuestionItem[];
+}
+
 export interface WorkSnapshot {
   strokes: StrokeItem[];
   lines: LineItem[];
   stamps: StampItem[];
   texts: TextItem[];
+  /** Live interactive text annotations (highlights, evidence underlines, vocab notes) */
+  textAnnotations?: TextAnnotationItem[];
+  /** Student/teacher typed answers keyed by ReadingQuestionItem.id */
+  questionAnswers?: Record<string, string>;
 }
 
 export interface WorksheetAsset {
@@ -126,6 +160,10 @@ export interface WorksheetPage extends WorksheetAsset {
   sourcePageNumber: number;
   /** Suggested task engine preset assigned to this page */
   enginePreset: EnginePresetId;
+  /** Page type: 'image' (default raster PDF/image) or 'text' (interactive reading/questions) */
+  pageKind?: 'image' | 'text';
+  /** Structured text document when pageKind === 'text' */
+  textDoc?: ReadingTextDocument;
 }
 
 export interface AudioAsset {
