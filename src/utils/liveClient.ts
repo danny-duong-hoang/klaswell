@@ -1,6 +1,7 @@
 import type {
   AudioAsset,
   CollaborationMode,
+  DashboardRoomItem,
   LiveRole,
   ParticipantInfo,
   RemotePageMeta,
@@ -12,6 +13,7 @@ const AUDIO_CHUNK_SIZE = 3_500_000; // 3.5 MB per chunk (< 8 MB SQLite row limit
 const STORAGE_TEACHER_TOKENS_KEY = 'klaswell.live.teacherTokens.v1';
 const STORAGE_STUDENT_IDENTITY_KEY = 'klaswell.live.studentIdentity.v1';
 const STORAGE_API_OVERRIDE_KEY = 'klaswell.liveApiUrl';
+const SESSION_ADMIN_PASSWORD_KEY = 'klaswell.live.adminPassword.v1';
 
 export function getLiveApiBaseUrl(): string {
   try {
@@ -73,6 +75,48 @@ export function removeTeacherTokenForRoom(code: string): void {
     const map = JSON.parse(raw) as Record<string, string>;
     delete map[code.toUpperCase()];
     window.localStorage.setItem(STORAGE_TEACHER_TOKENS_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function getAllSavedTeacherTokens(): Record<string, string> {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_TEACHER_TOKENS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const clean: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === 'string' && v.trim()) {
+        clean[k.toUpperCase()] = v.trim();
+      }
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+export function getSavedAdminPassword(): string | null {
+  try {
+    const val = window.sessionStorage.getItem(SESSION_ADMIN_PASSWORD_KEY);
+    return val && val.trim() ? val : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveAdminPassword(password: string): void {
+  try {
+    window.sessionStorage.setItem(SESSION_ADMIN_PASSWORD_KEY, password);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function clearSavedAdminPassword(): void {
+  try {
+    window.sessionStorage.removeItem(SESSION_ADMIN_PASSWORD_KEY);
   } catch {
     // Ignore storage errors
   }
@@ -441,4 +485,141 @@ export async function loadRemoteRoomPages(
     })
   );
   return loaded;
+}
+
+export async function fetchMyDashboardRooms(): Promise<{
+  rooms: DashboardRoomItem[];
+  expiredCodes: string[];
+  serverTime: number;
+}> {
+  const tokenMap = getAllSavedTeacherTokens();
+  const entries = Object.entries(tokenMap).map(([code, teacherToken]) => ({
+    code,
+    teacherToken,
+  }));
+  if (entries.length === 0) {
+    return { rooms: [], expiredCodes: [], serverTime: Date.now() };
+  }
+
+  const base = requireBaseUrl();
+  const res = await fetch(`${base}/api/dashboard/my-rooms`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ rooms: entries }),
+  });
+  const data = await parseJsonOrThrow<{
+    rooms: DashboardRoomItem[];
+    expiredCodes: string[];
+    serverTime: number;
+  }>(res);
+
+  for (const expired of data.expiredCodes ?? []) {
+    removeTeacherTokenForRoom(expired);
+  }
+  return data;
+}
+
+export async function fetchAdminStatus(): Promise<{ configured: boolean }> {
+  const base = requireBaseUrl();
+  const res = await fetch(`${base}/api/admin/status`);
+  return parseJsonOrThrow<{ configured: boolean }>(res);
+}
+
+export async function verifyAdminPassword(password: string): Promise<boolean> {
+  const base = requireBaseUrl();
+  const res = await fetch(`${base}/api/admin/verify`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Admin-Password': password,
+    },
+    body: JSON.stringify({ password }),
+  });
+  await parseJsonOrThrow<{ ok: boolean }>(res);
+  return true;
+}
+
+export async function setAdminPassword(params: {
+  currentPassword?: string | null;
+  newPassword: string;
+}): Promise<void> {
+  const base = requireBaseUrl();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (params.currentPassword) {
+    headers['X-Admin-Password'] = params.currentPassword;
+  }
+  const res = await fetch(`${base}/api/admin/password`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(params),
+  });
+  await parseJsonOrThrow<{ ok: boolean }>(res);
+}
+
+export async function fetchAdminDashboardRooms(
+  adminPassword: string
+): Promise<{ rooms: DashboardRoomItem[]; serverTime: number }> {
+  const base = requireBaseUrl();
+  const res = await fetch(`${base}/api/admin/rooms`, {
+    headers: {
+      'X-Admin-Password': adminPassword,
+    },
+  });
+  return parseJsonOrThrow<{ rooms: DashboardRoomItem[]; serverTime: number }>(
+    res
+  );
+}
+
+export async function deleteAdminRoom(
+  code: string,
+  adminPassword: string
+): Promise<void> {
+  const base = requireBaseUrl();
+  const cleanCode = encodeURIComponent(code.trim().toUpperCase());
+  const res = await fetch(`${base}/api/admin/rooms/${cleanCode}`, {
+    method: 'DELETE',
+    headers: {
+      'X-Admin-Password': adminPassword,
+    },
+  });
+  await parseJsonOrThrow<{ ok: boolean }>(res);
+}
+
+export async function bulkDeleteAdminRooms(
+  codes: string[],
+  adminPassword: string
+): Promise<{ deletedCount: number }> {
+  const base = requireBaseUrl();
+  const res = await fetch(`${base}/api/admin/rooms/bulk-delete`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Admin-Password': adminPassword,
+    },
+    body: JSON.stringify({ codes }),
+  });
+  return parseJsonOrThrow<{ ok: boolean; deletedCount: number }>(res);
+}
+
+export async function requestAdminRoomTeacherAccess(
+  code: string,
+  adminPassword: string
+): Promise<{ code: string; teacherToken: string }> {
+  const base = requireBaseUrl();
+  const cleanCode = encodeURIComponent(code.trim().toUpperCase());
+  const res = await fetch(`${base}/api/admin/rooms/${cleanCode}/access`, {
+    method: 'POST',
+    headers: {
+      'X-Admin-Password': adminPassword,
+    },
+  });
+  const data = await parseJsonOrThrow<{
+    ok: boolean;
+    code: string;
+    teacherToken: string;
+  }>(res);
+  saveTeacherTokenForRoom(data.code, data.teacherToken);
+  return { code: data.code, teacherToken: data.teacherToken };
 }

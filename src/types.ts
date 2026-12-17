@@ -196,6 +196,35 @@ export interface RoomSummary {
   createdAt: number;
 }
 
+export interface DashboardStudentSummary {
+  id: string;
+  name: string;
+  online: boolean;
+  currentPageIndex: number;
+  submittedAt: number | null;
+  updatedAt: number;
+}
+
+export interface DashboardRoomItem {
+  code: string;
+  title: string;
+  teacherName: string;
+  collaborationMode: CollaborationMode;
+  teacherOnline: boolean;
+  onlineStudents: number;
+  totalStudents: number;
+  submittedStudents: number;
+  pagesCount: number;
+  hasAudio: boolean;
+  audioName: string | null;
+  drawingLocked: boolean;
+  pageLock: boolean;
+  createdAt: number;
+  lastActiveAt: number;
+  expiresAt: number;
+  students: DashboardStudentSummary[];
+}
+
 export interface LaserPointerState {
   active: boolean;
   pageId: string | null;

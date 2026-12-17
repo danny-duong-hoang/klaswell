@@ -48,6 +48,39 @@ export interface ParticipantInfo {
   updatedAt: number;
 }
 
+export interface DashboardStudentSummary {
+  id: string;
+  name: string;
+  online: boolean;
+  currentPageIndex: number;
+  submittedAt: number | null;
+  updatedAt: number;
+}
+
+export interface DashboardRoomItem {
+  code: string;
+  title: string;
+  teacherName: string;
+  collaborationMode: CollaborationMode;
+  teacherOnline: boolean;
+  onlineStudents: number;
+  totalStudents: number;
+  submittedStudents: number;
+  pagesCount: number;
+  hasAudio: boolean;
+  audioName: string | null;
+  drawingLocked: boolean;
+  pageLock: boolean;
+  createdAt: number;
+  lastActiveAt: number;
+  expiresAt: number;
+  students: DashboardStudentSummary[];
+}
+
+type WorkerEnv = Env & {
+  ADMIN_PASSWORD?: string;
+};
+
 interface SocketAttachment {
   role: 'teacher' | 'student';
   participantId: string;
@@ -86,6 +119,7 @@ const DEFAULT_AUDIO_PLAYBACK: AudioPlaybackState = {
 const ROOM_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours inactivity cleanup
 const MAX_PAGE_BYTES = 7_500_000; // Under 8 MB SQLite row limit
 const MAX_CHUNK_BYTES = 4_500_000;
+const REGISTRY_DO_NAME = '__KLASWELL_REGISTRY__';
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -128,7 +162,7 @@ function withCors(response: Response): Response {
   headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
   headers.set(
     'Access-Control-Allow-Headers',
-    'Content-Type, X-Teacher-Token, Range'
+    'Content-Type, X-Teacher-Token, X-Admin-Password, Range'
   );
   headers.set(
     'Access-Control-Expose-Headers',
@@ -156,6 +190,27 @@ function errorResponse(message: string, status = 400): Response {
 
 function normalizeCode(raw: string): string {
   return raw.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  mapper: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const results = new Array<R>(items.length);
+  let cursor = 0;
+  const workerCount = Math.max(1, Math.min(concurrency, items.length));
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (cursor < items.length) {
+        const idx = cursor;
+        cursor += 1;
+        results[idx] = await mapper(items[idx], idx);
+      }
+    })
+  );
+  return results;
 }
 
 export class ClassroomRoom extends DurableObject<Env> {
@@ -224,6 +279,22 @@ export class ClassroomRoom extends DurableObject<Env> {
         updated_at INTEGER NOT NULL,
         PRIMARY KEY (board_key, page_id)
       );
+
+      CREATE TABLE IF NOT EXISTS teacher_sessions (
+        token_hash TEXT PRIMARY KEY,
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS registry_rooms (
+        code TEXT PRIMARY KEY,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS registry_config (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
     `);
   }
 
@@ -231,6 +302,7 @@ export class ClassroomRoom extends DurableObject<Env> {
     closeReason: string,
     notifyPayload?: unknown
   ): Promise<void> {
+    const currentCode = this.getRoomMeta()?.code ?? null;
     const encoded = notifyPayload ? JSON.stringify(notifyPayload) : null;
     for (const ws of this.ctx.getWebSockets()) {
       try {
@@ -244,6 +316,15 @@ export class ClassroomRoom extends DurableObject<Env> {
     }
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
+
+    if (currentCode) {
+      try {
+        const registry = this.env.CLASSROOM_ROOM.getByName(REGISTRY_DO_NAME);
+        await registry.registryUnregisterRoom(currentCode);
+      } catch {
+        // Ignore registry cleanup errors
+      }
+    }
   }
 
   async alarm(): Promise<void> {
@@ -272,7 +353,16 @@ export class ClassroomRoom extends DurableObject<Env> {
   ): Promise<boolean> {
     if (!token) return false;
     const candidateHash = await sha256Hex(token);
-    return constantTimeEqual(candidateHash, meta.teacher_token_hash);
+    if (constantTimeEqual(candidateHash, meta.teacher_token_hash)) {
+      return true;
+    }
+    const sessionRow = this.sql
+      .exec<{ token_hash: string }>(
+        'SELECT token_hash FROM teacher_sessions WHERE token_hash = ? LIMIT 1',
+        candidateHash
+      )
+      .toArray()[0];
+    return Boolean(sessionRow);
   }
 
   private listPagesMeta(): RoomPageMeta[] {
@@ -458,6 +548,212 @@ export class ClassroomRoom extends DurableObject<Env> {
 
   async exists(): Promise<boolean> {
     return this.getRoomMeta() !== null;
+  }
+
+  async getDashboardItem(options: {
+    teacherToken?: string | null;
+    isAdmin?: boolean;
+  }): Promise<DashboardRoomItem | null> {
+    const meta = this.getRoomMeta();
+    if (!meta) return null;
+
+    if (!options.isAdmin) {
+      const ok = await this.verifyTeacherToken(meta, options.teacherToken ?? null);
+      if (!ok) return null;
+    }
+
+    const participants = this.listParticipants();
+    const teacherOnline = participants.some(
+      (p) => p.role === 'teacher' && p.online
+    );
+    const students = participants.filter((p) => p.role === 'student');
+    const onlineStudents = students.filter((p) => p.online).length;
+    const totalStudents = students.length;
+    const submittedStudents = students.filter(
+      (p) => p.submittedAt !== null
+    ).length;
+
+    const pagesCount =
+      this.sql
+        .exec<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM pages')
+        .toArray()[0]?.cnt ?? 0;
+
+    const audioMeta = this.getAudioMeta();
+    const controls = this.getControls(meta);
+    const scheduledAlarm = await this.ctx.storage.getAlarm();
+    const expiresAt = scheduledAlarm ?? meta.created_at + ROOM_TTL_MS;
+    const lastActiveAt = Math.max(meta.created_at, expiresAt - ROOM_TTL_MS);
+
+    return {
+      code: meta.code,
+      title: meta.title,
+      teacherName: meta.teacher_name,
+      collaborationMode: controls.collaborationMode,
+      teacherOnline,
+      onlineStudents,
+      totalStudents,
+      submittedStudents,
+      pagesCount,
+      hasAudio: Boolean(audioMeta),
+      audioName: audioMeta?.name ?? null,
+      drawingLocked: controls.drawingLocked,
+      pageLock: controls.pageLock,
+      createdAt: meta.created_at,
+      lastActiveAt,
+      expiresAt,
+      students: students.map((s) => ({
+        id: s.id,
+        name: s.name,
+        online: s.online,
+        currentPageIndex: s.currentPageIndex,
+        submittedAt: s.submittedAt,
+        updatedAt: s.updatedAt,
+      })),
+    };
+  }
+
+  async forceCloseByAdmin(): Promise<boolean> {
+    const meta = this.getRoomMeta();
+    if (!meta) return false;
+    await this.destroyRoomStorage('Room closed by teacher', {
+      type: 'room_closed',
+      reason: 'Quản trị viên đã đóng và xóa lớp học.',
+    });
+    return true;
+  }
+
+  async issueAdminTeacherToken(): Promise<{ teacherToken: string } | null> {
+    this.ensureSchema();
+    const meta = this.getRoomMeta();
+    if (!meta) return null;
+    const token = generateSecureToken();
+    const tokenHash = await sha256Hex(token);
+    this.sql.exec(
+      'INSERT OR REPLACE INTO teacher_sessions (token_hash, created_at) VALUES (?, ?)',
+      tokenHash,
+      Date.now()
+    );
+    return { teacherToken: token };
+  }
+
+  // --- Registry singleton RPC methods (only called on REGISTRY_DO_NAME) ---
+
+  async registryRegisterRoom(code: string, createdAt: number): Promise<void> {
+    this.ensureSchema();
+    const clean = normalizeCode(code);
+    if (!clean) return;
+    this.sql.exec(
+      `INSERT OR REPLACE INTO registry_rooms (code, created_at, updated_at)
+       VALUES (?, ?, ?)`,
+      clean,
+      createdAt,
+      Date.now()
+    );
+  }
+
+  async registryUnregisterRoom(code: string): Promise<void> {
+    this.ensureSchema();
+    const clean = normalizeCode(code);
+    if (!clean) return;
+    this.sql.exec('DELETE FROM registry_rooms WHERE code = ?', clean);
+  }
+
+  async registryListRoomCodes(): Promise<string[]> {
+    this.ensureSchema();
+    return this.sql
+      .exec<{ code: string }>(
+        'SELECT code FROM registry_rooms ORDER BY created_at DESC LIMIT 300'
+      )
+      .toArray()
+      .map((r) => r.code);
+  }
+
+  private getRegistryConfigValue(key: string): string | null {
+    const row = this.sql
+      .exec<{ value: string }>(
+        'SELECT value FROM registry_config WHERE key = ? LIMIT 1',
+        key
+      )
+      .toArray()[0];
+    return row?.value ?? null;
+  }
+
+  async registryGetAdminStatus(
+    envAdminPassword?: string
+  ): Promise<{ configured: boolean }> {
+    this.ensureSchema();
+    const customHash = this.getRegistryConfigValue('admin_password_hash');
+    if (customHash) {
+      return { configured: true };
+    }
+    if (envAdminPassword && envAdminPassword.trim().length > 0) {
+      return { configured: true };
+    }
+    return { configured: false };
+  }
+
+  async registryVerifyAdminPassword(
+    candidate: string | null,
+    envAdminPassword?: string
+  ): Promise<boolean> {
+    this.ensureSchema();
+    if (!candidate || !candidate.trim()) return false;
+
+    const customHash = this.getRegistryConfigValue('admin_password_hash');
+    const customSalt = this.getRegistryConfigValue('admin_password_salt');
+    if (customHash && customSalt) {
+      const candidateHash = await sha256Hex(`${customSalt}:${candidate}`);
+      return constantTimeEqual(candidateHash, customHash);
+    }
+
+    if (envAdminPassword && envAdminPassword.trim().length > 0) {
+      const expectedHash = await sha256Hex(envAdminPassword);
+      const candidateHash = await sha256Hex(candidate);
+      return constantTimeEqual(candidateHash, expectedHash);
+    }
+
+    return false;
+  }
+
+  async registrySetAdminPassword(params: {
+    currentPassword?: string | null;
+    newPassword: string;
+    envAdminPassword?: string;
+  }): Promise<{ ok: boolean; error?: string }> {
+    this.ensureSchema();
+    const nextPwd = params.newPassword ?? '';
+    if (nextPwd.trim().length < 4) {
+      return {
+        ok: false,
+        error: 'Mật khẩu Admin phải có ít nhất 4 ký tự.',
+      };
+    }
+
+    const status = await this.registryGetAdminStatus(params.envAdminPassword);
+    if (status.configured) {
+      const valid = await this.registryVerifyAdminPassword(
+        params.currentPassword ?? null,
+        params.envAdminPassword
+      );
+      if (!valid) {
+        return {
+          ok: false,
+          error: 'Mật khẩu Admin hiện tại không chính xác.',
+        };
+      }
+    }
+
+    const salt = generateSecureToken();
+    const hash = await sha256Hex(`${salt}:${nextPwd}`);
+    this.sql.exec(
+      `INSERT OR REPLACE INTO registry_config (key, value) VALUES ('admin_password_salt', ?)`,
+      salt
+    );
+    this.sql.exec(
+      `INSERT OR REPLACE INTO registry_config (key, value) VALUES ('admin_password_hash', ?)`,
+      hash
+    );
+    return { ok: true };
   }
 
   async createRoom(params: {
@@ -651,6 +947,12 @@ export class ClassroomRoom extends DurableObject<Env> {
       );
 
       this.broadcastPresence();
+      try {
+        const registry = this.env.CLASSROOM_ROOM.getByName(REGISTRY_DO_NAME);
+        await registry.registryRegisterRoom(meta.code, meta.created_at);
+      } catch {
+        // Ignore registry sync error
+      }
       return jsonResponse({
         participantId,
         name: cleanName,
@@ -1185,10 +1487,240 @@ export default {
       return withCors(new Response(null, { status: 204 }));
     }
 
+    const workerEnv = env as WorkerEnv;
     const url = new URL(request.url);
 
     if (url.pathname === '/health') {
       return jsonResponse({ ok: true, service: 'klaswell-live' });
+    }
+
+    // Teacher's local rooms dashboard lookup ("Lớp của tôi")
+    if (request.method === 'POST' && url.pathname === '/api/dashboard/my-rooms') {
+      const body = (await request.json().catch(() => ({}))) as {
+        rooms?: Array<{ code?: string; teacherToken?: string }>;
+      };
+      const rawEntries = Array.isArray(body.rooms) ? body.rooms.slice(0, 60) : [];
+      const seen = new Set<string>();
+      const validEntries: Array<{ code: string; teacherToken: string }> = [];
+
+      for (const entry of rawEntries) {
+        const code = normalizeCode(entry?.code ?? '');
+        const teacherToken = (entry?.teacherToken ?? '').trim();
+        if (code.length < 4 || code.length > 12 || !teacherToken || seen.has(code)) {
+          continue;
+        }
+        seen.add(code);
+        validEntries.push({ code, teacherToken });
+      }
+
+      const checked = await mapWithConcurrency(validEntries, 10, async (entry) => {
+        const stub = env.CLASSROOM_ROOM.getByName(entry.code);
+        const item = await stub.getDashboardItem({
+          teacherToken: entry.teacherToken,
+        });
+        return { code: entry.code, item };
+      });
+
+      const rooms: DashboardRoomItem[] = [];
+      const expiredCodes: string[] = [];
+      for (const res of checked) {
+        if (res.item) {
+          rooms.push(res.item);
+        } else {
+          expiredCodes.push(res.code);
+        }
+      }
+
+      rooms.sort((a, b) => {
+        const aActive = a.onlineStudents > 0 || a.teacherOnline ? 1 : 0;
+        const bActive = b.onlineStudents > 0 || b.teacherOnline ? 1 : 0;
+        if (bActive !== aActive) return bActive - aActive;
+        return b.createdAt - a.createdAt;
+      });
+
+      if (rooms.length > 0) {
+        const registry = env.CLASSROOM_ROOM.getByName(REGISTRY_DO_NAME);
+        await Promise.allSettled(
+          rooms.map((r) => registry.registryRegisterRoom(r.code, r.createdAt))
+        );
+      }
+
+      return jsonResponse({
+        rooms,
+        expiredCodes,
+        serverTime: Date.now(),
+      });
+    }
+
+    // Admin Dashboard status & authentication routes
+    if (request.method === 'GET' && url.pathname === '/api/admin/status') {
+      const registry = env.CLASSROOM_ROOM.getByName(REGISTRY_DO_NAME);
+      const status = await registry.registryGetAdminStatus(
+        workerEnv.ADMIN_PASSWORD
+      );
+      return jsonResponse({ configured: status.configured });
+    }
+
+    if (request.method === 'POST' && url.pathname === '/api/admin/verify') {
+      const body = (await request.json().catch(() => ({}))) as {
+        password?: string;
+      };
+      const candidate =
+        request.headers.get('X-Admin-Password') ?? body.password ?? null;
+      const registry = env.CLASSROOM_ROOM.getByName(REGISTRY_DO_NAME);
+      const valid = await registry.registryVerifyAdminPassword(
+        candidate,
+        workerEnv.ADMIN_PASSWORD
+      );
+      if (!valid) {
+        return errorResponse('Mật khẩu Admin không chính xác.', 401);
+      }
+      return jsonResponse({ ok: true });
+    }
+
+    if (request.method === 'POST' && url.pathname === '/api/admin/password') {
+      const body = (await request.json().catch(() => ({}))) as {
+        currentPassword?: string;
+        newPassword?: string;
+      };
+      const currentPassword =
+        request.headers.get('X-Admin-Password') ?? body.currentPassword ?? null;
+      const registry = env.CLASSROOM_ROOM.getByName(REGISTRY_DO_NAME);
+      const res = await registry.registrySetAdminPassword({
+        currentPassword,
+        newPassword: body.newPassword ?? '',
+        envAdminPassword: workerEnv.ADMIN_PASSWORD,
+      });
+      if (!res.ok) {
+        return errorResponse(res.error || 'Không thể cập nhật mật khẩu Admin.', 403);
+      }
+      return jsonResponse({ ok: true });
+    }
+
+    if (request.method === 'GET' && url.pathname === '/api/admin/rooms') {
+      const adminPassword = request.headers.get('X-Admin-Password');
+      const registry = env.CLASSROOM_ROOM.getByName(REGISTRY_DO_NAME);
+      const valid = await registry.registryVerifyAdminPassword(
+        adminPassword,
+        workerEnv.ADMIN_PASSWORD
+      );
+      if (!valid) {
+        return errorResponse('Mật khẩu Admin không hợp lệ.', 401);
+      }
+
+      const codes = await registry.registryListRoomCodes();
+      const checked = await mapWithConcurrency(codes, 10, async (code) => {
+        const stub = env.CLASSROOM_ROOM.getByName(code);
+        const item = await stub.getDashboardItem({ isAdmin: true });
+        return { code, item };
+      });
+
+      const rooms: DashboardRoomItem[] = [];
+      const staleCodes: string[] = [];
+      for (const res of checked) {
+        if (res.item) {
+          rooms.push(res.item);
+        } else {
+          staleCodes.push(res.code);
+        }
+      }
+
+      if (staleCodes.length > 0) {
+        await Promise.allSettled(
+          staleCodes.map((code) => registry.registryUnregisterRoom(code))
+        );
+      }
+
+      rooms.sort((a, b) => {
+        const aActive = a.onlineStudents > 0 || a.teacherOnline ? 1 : 0;
+        const bActive = b.onlineStudents > 0 || b.teacherOnline ? 1 : 0;
+        if (bActive !== aActive) return bActive - aActive;
+        return b.createdAt - a.createdAt;
+      });
+
+      return jsonResponse({
+        rooms,
+        serverTime: Date.now(),
+      });
+    }
+
+    if (
+      request.method === 'POST' &&
+      url.pathname === '/api/admin/rooms/bulk-delete'
+    ) {
+      const adminPassword = request.headers.get('X-Admin-Password');
+      const registry = env.CLASSROOM_ROOM.getByName(REGISTRY_DO_NAME);
+      const valid = await registry.registryVerifyAdminPassword(
+        adminPassword,
+        workerEnv.ADMIN_PASSWORD
+      );
+      if (!valid) {
+        return errorResponse('Mật khẩu Admin không hợp lệ.', 401);
+      }
+
+      const body = (await request.json().catch(() => ({}))) as {
+        codes?: string[];
+      };
+      const codes = Array.isArray(body.codes)
+        ? body.codes
+            .map((c) => normalizeCode(c ?? ''))
+            .filter((c) => c.length >= 4 && c.length <= 12)
+            .slice(0, 100)
+        : [];
+
+      const results = await mapWithConcurrency(codes, 10, async (code) => {
+        const stub = env.CLASSROOM_ROOM.getByName(code);
+        const closed = await stub.forceCloseByAdmin();
+        await registry.registryUnregisterRoom(code);
+        return closed;
+      });
+
+      return jsonResponse({
+        ok: true,
+        deletedCount: results.filter(Boolean).length,
+      });
+    }
+
+    const adminRoomMatch = url.pathname.match(
+      /^\/api\/admin\/rooms\/([A-Za-z0-9]+)(?:\/(access))?$/
+    );
+    if (adminRoomMatch) {
+      const adminPassword = request.headers.get('X-Admin-Password');
+      const registry = env.CLASSROOM_ROOM.getByName(REGISTRY_DO_NAME);
+      const valid = await registry.registryVerifyAdminPassword(
+        adminPassword,
+        workerEnv.ADMIN_PASSWORD
+      );
+      if (!valid) {
+        return errorResponse('Mật khẩu Admin không hợp lệ.', 401);
+      }
+
+      const code = normalizeCode(adminRoomMatch[1]);
+      const action = adminRoomMatch[2] ?? '';
+      if (code.length < 4 || code.length > 12) {
+        return errorResponse('Mã phòng học không hợp lệ.', 400);
+      }
+
+      const stub = env.CLASSROOM_ROOM.getByName(code);
+
+      if (request.method === 'POST' && action === 'access') {
+        const issued = await stub.issueAdminTeacherToken();
+        if (!issued) {
+          await registry.registryUnregisterRoom(code);
+          return errorResponse('Phòng học không còn tồn tại.', 404);
+        }
+        return jsonResponse({
+          ok: true,
+          code,
+          teacherToken: issued.teacherToken,
+        });
+      }
+
+      if (request.method === 'DELETE' && !action) {
+        await stub.forceCloseByAdmin();
+        await registry.registryUnregisterRoom(code);
+        return jsonResponse({ ok: true, deletedCode: code });
+      }
     }
 
     if (request.method === 'POST' && url.pathname === '/api/rooms') {
@@ -1227,6 +1759,13 @@ export default {
         teacherToken,
         collaborationMode,
       });
+
+      try {
+        const registry = env.CLASSROOM_ROOM.getByName(REGISTRY_DO_NAME);
+        await registry.registryRegisterRoom(code, room.createdAt);
+      } catch {
+        // Ignore registry indexing failure
+      }
 
       return jsonResponse({ code, teacherToken, room }, 201);
     }

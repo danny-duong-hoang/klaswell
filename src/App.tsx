@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronUp,
   Eye,
+  LayoutDashboard,
   Lock,
   Maximize,
   Minimize2,
@@ -14,6 +15,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { AudioPlayerBar } from './components/AudioPlayerBar';
+import { ClassroomDashboard } from './components/ClassroomDashboard';
 import { ConfirmModal } from './components/ConfirmModal';
 import { LiveClassroomBar } from './components/LiveClassroomBar';
 import { LiveClassroomModal } from './components/LiveClassroomModal';
@@ -159,6 +161,12 @@ export const App: React.FC = () => {
   const [isExporting, setIsExporting] = useState<boolean>(false);
 
   // Live Classroom states
+  const [isDashboardView, setIsDashboardView] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const cleanPath = window.location.pathname.replace(/\/+$/, '');
+    const viewParam = new URLSearchParams(window.location.search).get('view');
+    return cleanPath === '/dashboard' || viewParam === 'dashboard';
+  });
   const [showLiveModal, setShowLiveModal] = useState<boolean>(false);
   const [liveModalTab, setLiveModalTab] = useState<'create' | 'join'>('create');
   const [initialJoinCode, setInitialJoinCode] = useState<string>('');
@@ -183,6 +191,8 @@ export const App: React.FC = () => {
 
   const lastSyncedJsonRef = useRef<Record<string, string>>({});
   const lastLoadedAssetsVersionRef = useRef<number>(0);
+  const forceReloadRoomAssetsRef = useRef<boolean>(false);
+  const justEnteredRoomFromModalRef = useRef<boolean>(false);
   const lastLaserSentAtRef = useRef<number>(0);
   const boardSyncTimersRef = useRef<Record<string, number>>({});
   const prevActiveBoardKeyRef = useRef<string>('local');
@@ -265,6 +275,12 @@ export const App: React.FC = () => {
         } finally {
           setLoadingStatus(null);
         }
+      } else if (forceReloadPages) {
+        for (const u of pageUrlsRef.current) {
+          URL.revokeObjectURL(u);
+        }
+        pageUrlsRef.current = [];
+        setPages([]);
       }
 
       if (remoteRoom.audio) {
@@ -273,7 +289,11 @@ export const App: React.FC = () => {
           remoteRoom.assetsVersion
         );
         setAudio((prev) => {
-          if (prev?.blob && prev.name === remoteRoom.audio?.name) {
+          if (
+            !forceReloadPages &&
+            prev?.blob &&
+            prev.name === remoteRoom.audio?.name
+          ) {
             return prev;
           }
           if (audioUrlRef.current) {
@@ -285,7 +305,10 @@ export const App: React.FC = () => {
             url: audioUrl,
           };
         });
-      } else if (teacherSessionRef.current?.role === 'student') {
+      } else if (
+        teacherSessionRef.current?.role === 'student' ||
+        forceReloadPages
+      ) {
         if (audioUrlRef.current) {
           URL.revokeObjectURL(audioUrlRef.current);
           audioUrlRef.current = null;
@@ -347,10 +370,13 @@ export const App: React.FC = () => {
       prevActiveBoardKeyRef.current = initialBoardKey;
       replaceAllPageSnapshots(initialSnapshots);
 
-      if (
+      const shouldReloadRemoteAssets =
         selfRole === 'student' ||
-        (selfRole === 'teacher' && pages.length === 0 && initialRoom.pages.length > 0)
-      ) {
+        forceReloadRoomAssetsRef.current ||
+        (selfRole === 'teacher' && pages.length === 0 && initialRoom.pages.length > 0);
+      forceReloadRoomAssetsRef.current = false;
+
+      if (shouldReloadRemoteAssets) {
         void applyRemoteRoomAssets(initialRoom, true);
       } else {
         lastLoadedAssetsVersionRef.current = initialRoom.assetsVersion;
@@ -452,9 +478,26 @@ export const App: React.FC = () => {
     };
   }, []);
 
+  // Sync browser Back/Forward with /dashboard route
+  useEffect(() => {
+    const onPopState = () => {
+      const cleanPath = window.location.pathname.replace(/\/+$/, '');
+      const viewParam = new URLSearchParams(window.location.search).get('view');
+      setIsDashboardView(
+        cleanPath === '/dashboard' || viewParam === 'dashboard'
+      );
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
   // Auto-detect ?room=CODE invite link on startup
   useEffect(() => {
+    const cleanPath = window.location.pathname.replace(/\/+$/, '');
     const params = new URLSearchParams(window.location.search);
+    if (cleanPath === '/dashboard' || params.get('view') === 'dashboard') {
+      return;
+    }
     const roomParam = params.get('room');
     if (!roomParam) return;
     const cleanCode = roomParam.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -1274,8 +1317,11 @@ export const App: React.FC = () => {
         setHasLocalUnsyncedAssets(false);
 
         const nextUrl = new URL(window.location.href);
+        nextUrl.pathname = '/';
+        nextUrl.searchParams.delete('view');
         nextUrl.searchParams.set('room', created.code);
         window.history.replaceState({}, '', nextUrl.toString());
+        justEnteredRoomFromModalRef.current = true;
 
         connectToRoom({
           code: created.code,
@@ -1326,10 +1372,14 @@ export const App: React.FC = () => {
         );
 
         const nextUrl = new URL(window.location.href);
+        nextUrl.pathname = '/';
+        nextUrl.searchParams.delete('view');
         nextUrl.searchParams.set('room', joined.room.code);
         window.history.replaceState({}, '', nextUrl.toString());
+        justEnteredRoomFromModalRef.current = true;
 
         setIsTeacherDrawerOpen(false);
+        setIsDashboardView(false);
         connectToRoom({
           code: joined.room.code,
           role: 'student',
@@ -1516,6 +1566,52 @@ export const App: React.FC = () => {
     );
   };
 
+  const handleOpenDashboard = useCallback(() => {
+    setIsDashboardView(true);
+    const nextUrl = new URL(window.location.href);
+    nextUrl.pathname = '/dashboard';
+    nextUrl.searchParams.delete('view');
+    window.history.pushState({}, '', nextUrl.toString());
+  }, []);
+
+  const handleCloseDashboard = useCallback(() => {
+    setIsDashboardView(false);
+    const nextUrl = new URL(window.location.href);
+    nextUrl.pathname = '/';
+    nextUrl.searchParams.delete('view');
+    if (liveSession?.code) {
+      nextUrl.searchParams.set('room', liveSession.code);
+    } else {
+      nextUrl.searchParams.delete('room');
+    }
+    window.history.pushState({}, '', nextUrl.toString());
+  }, [liveSession?.code]);
+
+  const handleEnterRoomFromDashboard = useCallback(
+    (params: { code: string; teacherName: string; teacherToken: string }) => {
+      setIsLaserMode(false);
+      setTeacherLocalLaser({ active: false, pageId: null, x: 0, y: 0 });
+      setHasLocalUnsyncedAssets(false);
+      forceReloadRoomAssetsRef.current = true;
+      setIsDashboardView(false);
+
+      const nextUrl = new URL(window.location.href);
+      nextUrl.pathname = '/';
+      nextUrl.searchParams.delete('view');
+      nextUrl.searchParams.set('room', params.code);
+      window.history.pushState({}, '', nextUrl.toString());
+
+      connectToRoom({
+        code: params.code,
+        role: 'teacher',
+        participantId: 'teacher',
+        name: params.teacherName,
+        teacherToken: params.teacherToken,
+      });
+    },
+    [connectToRoom]
+  );
+
   const leftPage = pages[safeLeftIndex] ?? null;
   const rightPage = pages[safeRightIndex] ?? null;
 
@@ -1549,12 +1645,34 @@ export const App: React.FC = () => {
           </div>
 
           <div className="header-actions">
+            {(!liveSession || liveSession.role === 'teacher') && (
+              <button
+                type="button"
+                className={`teacher-toggle-btn dashboard-nav-btn ${
+                  isDashboardView ? 'is-open' : ''
+                }`}
+                data-testid="btn-open-dashboard"
+                onClick={() => {
+                  if (isDashboardView) {
+                    handleCloseDashboard();
+                  } else {
+                    handleOpenDashboard();
+                  }
+                }}
+                title="Mở trang Dashboard quản lý và theo dõi các lớp học Live"
+              >
+                <LayoutDashboard size={17} />
+                <span>Dashboard</span>
+              </button>
+            )}
+
             {!liveSession && (
               <button
                 type="button"
                 className="live-launch-btn"
                 data-testid="btn-open-live-modal"
                 onClick={() => {
+                  justEnteredRoomFromModalRef.current = false;
                   setLiveModalError(null);
                   setLiveModalTab(pages.length > 0 ? 'create' : 'join');
                   setShowLiveModal(true);
@@ -1566,7 +1684,7 @@ export const App: React.FC = () => {
               </button>
             )}
 
-            {pages.length > 0 && (
+            {!isDashboardView && pages.length > 0 && (
               <>
                 <button
                   type="button"
@@ -1631,8 +1749,10 @@ export const App: React.FC = () => {
         )
       )}
 
-      {/* Live Classroom Bar (always visible for Teacher even in Fullscreen) */}
-      {liveSession && (!isStudentFullscreen || liveSession.role === 'teacher') && (
+      {/* Live Classroom Bar (always visible for Teacher even in Fullscreen, hidden while viewing Dashboard) */}
+      {!isDashboardView &&
+        liveSession &&
+        (!isStudentFullscreen || liveSession.role === 'teacher') && (
         <LiveClassroomBar
           roomCode={liveSession.code}
           roomTitle={liveRoom?.title || 'Lớp học Klaswell'}
@@ -1705,7 +1825,26 @@ export const App: React.FC = () => {
       )}
 
       {/* Main Content */}
-      {pages.length === 0 || !focusedPage ? (
+      {isDashboardView ? (
+        <ClassroomDashboard
+          currentRoomCode={liveSession?.code ?? null}
+          currentRole={liveSession?.role ?? null}
+          onBackToWorkspace={handleCloseDashboard}
+          onOpenCreateRoom={() => {
+            justEnteredRoomFromModalRef.current = false;
+            if (liveSession) {
+              handleLeaveLiveRoom();
+            }
+            setLiveModalError(null);
+            setLiveModalTab('create');
+            setShowLiveModal(true);
+          }}
+          onEnterRoomAsTeacher={handleEnterRoomFromDashboard}
+          onCurrentRoomDeleted={() => {
+            handleLeaveLiveRoom();
+          }}
+        />
+      ) : pages.length === 0 || !focusedPage ? (
         <main className="onboarding-main">
           <TeacherPanel
             pages={pages}
@@ -1965,7 +2104,13 @@ export const App: React.FC = () => {
         errorMessage={liveModalError}
         onCreateRoom={handleCreateLiveRoom}
         onJoinRoom={handleJoinLiveRoom}
-        onClose={() => setShowLiveModal(false)}
+        onClose={() => {
+          setShowLiveModal(false);
+          if (justEnteredRoomFromModalRef.current) {
+            justEnteredRoomFromModalRef.current = false;
+            setIsDashboardView(false);
+          }
+        }}
       />
 
       {/* App Settings Modal */}
