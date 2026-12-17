@@ -67,6 +67,17 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
   };
 
   const hasPages = pages.length > 0;
+  const textPageCount = pages.filter((p) => p.pageKind === 'text').length;
+  const rasterPageCount = pages.length - textPageCount;
+  const mixedSummaryParts: string[] = [];
+  if (rasterPageCount > 0) {
+    mixedSummaryParts.push(`${rasterPageCount} PDF/Ảnh`);
+  }
+  if (textPageCount > 0) {
+    mixedSummaryParts.push(`${textPageCount} Văn bản`);
+  }
+  const pageBreakdownLabel =
+    mixedSummaryParts.length > 0 ? mixedSummaryParts.join(' • ') : '';
 
   return (
     <section
@@ -148,7 +159,7 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
             setDragImageOver(false);
             const files = e.dataTransfer.files;
             if (files && files.length > 0) {
-              onUploadWorksheets(Array.from(files), false);
+              onUploadWorksheets(Array.from(files), hasPages);
             }
           }}
         >
@@ -156,9 +167,9 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
             <ImagePlus size={26} />
           </div>
           <div className="upload-card-body">
-            <h3>1. Đề bài PDF / Ảnh hoặc Bài đọc Text (Bắt buộc)</h3>
+            <h3>1. Đề bài PDF, Hình ảnh &amp; Bài đọc Text (Bắt buộc)</h3>
             <p className="upload-hint">
-              Tải lên <strong>PDF nhiều trang</strong>, <strong>PNG / JPEG</strong> hoặc soạn <strong>Bài đọc &amp; Câu hỏi tương tác (Text)</strong> hỗ trợ bôi Highlight, gạch chân dẫn chứng &amp; gắn Note từ vựng.
+              Hỗ trợ kết hợp linh hoạt trong cùng một buổi học: tải lên <strong>PDF nhiều trang</strong>, <strong>ảnh PNG / JPEG</strong> và soạn thêm <strong>Bài đọc &amp; Câu hỏi tương tác (Text)</strong>.
             </p>
             {hasPages && activePage ? (
               <div
@@ -171,7 +182,9 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
                     : activePage.name}
                 </span>
                 <span className="file-meta">
-                  {activePage.pageKind === 'text'
+                  {pages.length > 1 && pageBreakdownLabel
+                    ? pageBreakdownLabel
+                    : activePage.pageKind === 'text'
                     ? 'Văn bản tương tác'
                     : `${activePage.naturalWidth} × ${activePage.naturalHeight} px`}
                 </span>
@@ -190,17 +203,39 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
               className="sr-only-input"
               data-testid="worksheet-file-input"
             />
-            <button
-              type="button"
-              className="upload-trigger-btn primary"
-              disabled={Boolean(loadingStatus)}
-              onClick={() => worksheetInputRef.current?.click()}
-            >
-              <Upload size={17} />
-              <span>
-                {hasPages ? 'Đổi đề khác (PDF/Ảnh)' : 'Tải đề bài (PDF/PNG/JPEG)'}
-              </span>
-            </button>
+            <input
+              ref={appendInputRef}
+              type="file"
+              multiple
+              accept="application/pdf,image/png,image/jpeg,.pdf,.png,.jpg,.jpeg"
+              onChange={(e) => handleWorksheetFileChange(e, true)}
+              className="sr-only-input"
+              data-testid="worksheet-append-file-input"
+            />
+
+            {!hasPages ? (
+              <button
+                type="button"
+                className="upload-trigger-btn primary"
+                disabled={Boolean(loadingStatus)}
+                onClick={() => worksheetInputRef.current?.click()}
+              >
+                <Upload size={17} />
+                <span>Tải đề bài (PDF/PNG/JPEG)</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="upload-trigger-btn primary"
+                data-testid="btn-append-pdf-image"
+                disabled={Boolean(loadingStatus)}
+                onClick={() => appendInputRef.current?.click()}
+                title="Thêm trang PDF hoặc ảnh PNG/JPEG vào cùng bài giảng hiện tại (không mất trang Text sẵn có)"
+              >
+                <FilePlus2 size={17} />
+                <span>+ Thêm PDF / Ảnh</span>
+              </button>
+            )}
 
             {onOpenCreateReadingText && (
               <button
@@ -219,26 +254,17 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
             )}
 
             {hasPages && (
-              <>
-                <input
-                  ref={appendInputRef}
-                  type="file"
-                  multiple
-                  accept="application/pdf,image/png,image/jpeg,.pdf,.png,.jpg,.jpeg"
-                  onChange={(e) => handleWorksheetFileChange(e, true)}
-                  className="sr-only-input"
-                />
-                <button
-                  type="button"
-                  className="upload-append-btn"
-                  disabled={Boolean(loadingStatus)}
-                  onClick={() => appendInputRef.current?.click()}
-                  title="Thêm trang mới vào cuối bộ đề hiện tại"
-                >
-                  <FilePlus2 size={16} />
-                  <span>Thêm trang</span>
-                </button>
-              </>
+              <button
+                type="button"
+                className="upload-append-btn"
+                data-testid="btn-replace-all-worksheets"
+                disabled={Boolean(loadingStatus)}
+                onClick={() => worksheetInputRef.current?.click()}
+                title="Xóa toàn bộ các trang hiện tại và thay bằng bộ PDF/Ảnh mới"
+              >
+                <Upload size={15} />
+                <span>Thay toàn bộ đề mới</span>
+              </button>
             )}
           </div>
         </div>

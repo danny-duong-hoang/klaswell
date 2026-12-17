@@ -219,7 +219,6 @@ export const App: React.FC = () => {
     canUndoPage,
     canRedoPage,
     pageHasWork,
-    anyPageHasWork,
     beginGesture,
     flushPendingGesture,
     addStroke,
@@ -265,7 +264,7 @@ export const App: React.FC = () => {
             remoteRoom.assetsVersion
           );
           for (const u of pageUrlsRef.current) {
-            URL.revokeObjectURL(u);
+            if (u.startsWith('blob:')) URL.revokeObjectURL(u);
           }
           pageUrlsRef.current = [];
           setPages(loadedPages);
@@ -743,11 +742,20 @@ export const App: React.FC = () => {
         );
 
         if (append && pages.length > 0) {
+          const firstAddedIndex = pages.length;
           pageUrlsRef.current.push(...newPages.map((p) => p.url));
           setPages((prev) => [...prev, ...newPages]);
+          if (isSplitView) {
+            setRightPageIndex(firstAddedIndex);
+            setFocusedSlot('right');
+          } else {
+            setLeftPageIndex(firstAddedIndex);
+            setFocusedSlot('left');
+          }
+          setIsTeacherDrawerOpen(false);
         } else {
           for (const u of pageUrlsRef.current) {
-            URL.revokeObjectURL(u);
+            if (u.startsWith('blob:')) URL.revokeObjectURL(u);
           }
           pageUrlsRef.current = newPages.map((p) => p.url);
           setPages(newPages);
@@ -775,18 +783,18 @@ export const App: React.FC = () => {
         setLoadingStatus(null);
       }
     },
-    [pages.length, resetAllPages]
+    [pages.length, isSplitView, resetAllPages, liveSession?.role]
   );
 
   const handleRequestUploadWorksheets = useCallback(
     (files: File[], append: boolean) => {
-      if (!append && pages.length > 0 && anyPageHasWork) {
+      if (!append && pages.length > 0) {
         setPendingUploadRequest({ files, append: false });
         return;
       }
       void applyWorksheetUpload(files, append);
     },
-    [pages.length, anyPageHasWork, applyWorksheetUpload]
+    [pages.length, applyWorksheetUpload]
   );
 
   const handleUploadAudio = useCallback(async (file: File) => {

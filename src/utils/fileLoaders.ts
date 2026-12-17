@@ -59,8 +59,25 @@ export async function loadPdfPages(
   onProgress?: (loadedPages: number, totalPages: number) => void
 ): Promise<WorksheetPage[]> {
   const arrayBuffer = await file.arrayBuffer();
-  const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
-  const pdfDoc = await loadingTask.promise;
+  let loadingTask: pdfjsLib.PDFDocumentLoadingTask | null = null;
+  let pdfDoc: pdfjsLib.PDFDocumentProxy;
+  try {
+    loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
+    pdfDoc = await loadingTask.promise;
+  } catch (err) {
+    await loadingTask?.destroy();
+    const msg = err instanceof Error ? err.message : '';
+    if (
+      msg.includes('dynamically imported module') ||
+      msg.includes('fake worker') ||
+      msg.includes('Failed to fetch')
+    ) {
+      throw new Error(
+        'Không thể nạp bộ đọc PDF từ máy chủ hiện tại (nếu bạn đang mở tab localhost sau khi tắt server, hãy tải lại trang hoặc dùng https://klaswell.vercel.app).'
+      );
+    }
+    throw err;
+  }
   const numPages = pdfDoc.numPages;
 
   if (numPages <= 0) {
@@ -130,7 +147,7 @@ export async function loadPdfPages(
     }
     throw err;
   } finally {
-    await loadingTask.destroy();
+    await loadingTask?.destroy();
   }
 }
 
