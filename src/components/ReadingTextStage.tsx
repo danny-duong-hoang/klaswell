@@ -325,6 +325,14 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
     });
   };
 
+  const clearFlashGlow = useCallback(() => {
+    if (flashTimerRef.current !== null) {
+      window.clearTimeout(flashTimerRef.current);
+      flashTimerRef.current = null;
+    }
+    setFlashingAnnotationId(null);
+  }, []);
+
   const triggerFlashGlow = useCallback((annotationId: string) => {
     if (flashTimerRef.current !== null) {
       window.clearTimeout(flashTimerRef.current);
@@ -1084,7 +1092,8 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
                       ...inspectedAnnotation,
                       note: editingNoteDraft.trim() || undefined,
                     });
-                    triggerFlashGlow(inspectedAnnotation.id);
+                    clearFlashGlow();
+                    setActiveAnnotationId(null);
                   }}
                 >
                   <input
@@ -1134,6 +1143,7 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
                   data-testid="btn-remove-annotation"
                   onClick={() => {
                     onDeleteAnnotation(inspectedAnnotation.id);
+                    clearFlashGlow();
                     setActiveAnnotationId(null);
                   }}
                 >
@@ -1144,7 +1154,10 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
               <button
                 type="button"
                 className="popover-close-btn"
-                onClick={() => setActiveAnnotationId(null)}
+                onClick={() => {
+                  clearFlashGlow();
+                  setActiveAnnotationId(null);
+                }}
                 aria-label="Đóng thanh chỉnh sửa"
               >
                 <X size={14} />
