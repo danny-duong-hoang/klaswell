@@ -240,15 +240,49 @@ export function buildAnnotatedParagraphs(
 }
 
 /**
- * Upserts a text annotation cleanly: if an annotation of the same `kind` already has the
- * exact same `[start, end]` range, updates it in-place rather than stacking duplicates.
+ * Returns the normalized annotation target key ('body' or 'question:<id>').
+ */
+export function getAnnotationTargetKey(
+  ann: Pick<TextAnnotationItem, 'targetId'>
+): string {
+  return ann.targetId && ann.targetId.trim() ? ann.targetId : 'body';
+}
+
+/**
+ * Resolves the source text string corresponding to `targetId` inside a `ReadingTextDocument`.
+ */
+export function getDocumentTargetText(
+  doc: ReadingTextDocument,
+  targetId?: string
+): string {
+  const key = targetId && targetId.trim() ? targetId : 'body';
+  if (key.startsWith('question:')) {
+    const qId = key.slice('question:'.length);
+    const match = doc.questions?.find((q) => q.id === qId);
+    return match?.prompt ?? '';
+  }
+  return doc.body;
+}
+
+/**
+ * Upserts a text annotation cleanly: if an annotation with the same `targetId` + `kind` already
+ * has the exact same `[start, end]` range (or matches `incoming.id`), updates it in-place rather
+ * than stacking duplicates.
  */
 export function upsertTextAnnotation(
   existing: TextAnnotationItem[],
   incoming: TextAnnotationItem
 ): TextAnnotationItem[] {
+  const incomingTarget = getAnnotationTargetKey(incoming);
+  const sameIdIndex = existing.findIndex((a) => a.id === incoming.id);
+  if (sameIdIndex >= 0) {
+    return existing.map((item, idx) =>
+      idx === sameIdIndex ? incoming : item
+    );
+  }
   const sameSlotIndex = existing.findIndex(
     (a) =>
+      getAnnotationTargetKey(a) === incomingTarget &&
       a.kind === incoming.kind &&
       a.start === incoming.start &&
       a.end === incoming.end

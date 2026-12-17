@@ -109,9 +109,11 @@ export type TextAnnotationKind = 'highlight' | 'underline' | 'vocab';
 
 export interface TextAnnotationItem {
   id: string;
-  /** Character start offset [0..body.length) in textDoc.body */
+  /** Target text surface: omitted/'body' for passage/intro text, or 'question:<questionId>' for a question prompt */
+  targetId?: string;
+  /** Character start offset [0..targetText.length) */
   start: number;
-  /** Character end offset (start < end <= body.length) */
+  /** Character end offset (start < end <= targetText.length) */
   end: number;
   kind: TextAnnotationKind;
   /** Hex colour for highlight fill or underline/vocab accent */

@@ -115,6 +115,7 @@ function snapshotsEqual(a: WorkSnapshot, b: WorkSnapshot): boolean {
     const ab = annB[i];
     if (
       aa.id !== ab.id ||
+      (aa.targetId ?? 'body') !== (ab.targetId ?? 'body') ||
       aa.start !== ab.start ||
       aa.end !== ab.end ||
       aa.kind !== ab.kind ||

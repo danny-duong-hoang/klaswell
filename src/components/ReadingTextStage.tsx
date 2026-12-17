@@ -6,6 +6,7 @@ import {
   Eraser,
   Highlighter,
   MousePointer,
+  Pencil,
   StickyNote,
   Trash2,
   Underline,
@@ -22,6 +23,8 @@ import type {
 } from '../types';
 import {
   buildAnnotatedParagraphs,
+  getAnnotationTargetKey,
+  getDocumentTargetText,
   resolveDomRangeToBodyOffsets,
   trimSelectionOffsets,
 } from '../utils/readingTextLogic';
@@ -33,6 +36,7 @@ type ReadingBrushMode =
   | 'erase';
 
 interface PendingSelectionState {
+  targetId: string;
   start: number;
   end: number;
   selectedText: string;
@@ -73,6 +77,13 @@ const QUICK_HIGHLIGHT_SWATCHES = [
   '#f472b6', // Pink
   '#fb923c', // Orange
 ];
+const UNDERLINE_SWATCHES = [
+  '#1d4ed8', // Blue
+  '#dc2626', // Red
+  '#0f172a', // Dark slate
+  '#059669', // Green
+  '#9333ea', // Purple
+];
 
 export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
   page,
@@ -94,7 +105,7 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
   onEditPageContent,
 }) => {
   const cardRef = useRef<HTMLDivElement | null>(null);
-  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const flashTimerRef = useRef<number | null>(null);
 
   const [brushMode, setBrushMode] = useState<ReadingBrushMode>('select');
   const [quickEvidenceTag, setQuickEvidenceTag] = useState<string>('Q1');
@@ -105,13 +116,20 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
   const [activeAnnotationId, setActiveAnnotationId] = useState<string | null>(
     null
   );
+  const [flashingAnnotationId, setFlashingAnnotationId] = useState<
+    string | null
+  >(null);
   const [editingNoteDraft, setEditingNoteDraft] = useState<string>('');
 
-  const doc = page.textDoc ?? {
-    kind: 'passage' as const,
-    title: page.name,
-    body: '',
-  };
+  const doc = useMemo(
+    () =>
+      page.textDoc ?? {
+        kind: 'passage' as const,
+        title: page.name,
+        body: '',
+      },
+    [page.textDoc, page.name]
+  );
 
   const annotations = useMemo(
     () => snapshot.textAnnotations ?? [],
@@ -119,10 +137,40 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
   );
   const questionAnswers = snapshot.questionAnswers ?? {};
 
-  const paragraphs = useMemo(
-    () => buildAnnotatedParagraphs(doc.body, annotations),
-    [doc.body, annotations]
+  const annotationsByTarget = useMemo(() => {
+    const map = new Map<string, TextAnnotationItem[]>();
+    for (const ann of annotations) {
+      const key = getAnnotationTargetKey(ann);
+      const bucket = map.get(key);
+      if (bucket) bucket.push(ann);
+      else map.set(key, [ann]);
+    }
+    return map;
+  }, [annotations]);
+
+  const bodyParagraphs = useMemo(
+    () =>
+      buildAnnotatedParagraphs(
+        doc.body,
+        annotationsByTarget.get('body') ?? []
+      ),
+    [doc.body, annotationsByTarget]
   );
+
+  const questionParagraphsMap = useMemo(() => {
+    const result = new Map<string, ReturnType<typeof buildAnnotatedParagraphs>>();
+    for (const q of doc.questions ?? []) {
+      const targetId = `question:${q.id}`;
+      result.set(
+        q.id,
+        buildAnnotatedParagraphs(
+          q.prompt,
+          annotationsByTarget.get(targetId) ?? []
+        )
+      );
+    }
+    return result;
+  }, [doc.questions, annotationsByTarget]);
 
   const effectiveEraseMode =
     !isReadOnly && (brushMode === 'erase' || activeGlobalTool === 'eraser');
@@ -158,6 +206,14 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
     }
   }, [isReadOnly]);
 
+  useEffect(() => {
+    return () => {
+      if (flashTimerRef.current !== null) {
+        window.clearTimeout(flashTimerRef.current);
+      }
+    };
+  }, []);
+
   const clearNativeSelection = () => {
     try {
       window.getSelection()?.removeAllRanges();
@@ -171,6 +227,7 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
 
   const applyNewAnnotation = useCallback(
     (params: {
+      targetId: string;
       start: number;
       end: number;
       kind: 'highlight' | 'underline' | 'vocab';
@@ -181,6 +238,7 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
       if (isReadOnly) return;
       onUpsertAnnotation({
         id: createAnnotationId(),
+        ...(params.targetId !== 'body' ? { targetId: params.targetId } : {}),
         start: params.start,
         end: params.end,
         kind: params.kind,
@@ -196,23 +254,23 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
     [isReadOnly, onUpsertAnnotation]
   );
 
-  const handlePassageMouseUp = () => {
+  const handleTargetMouseUp = (targetId: string, containerEl: HTMLElement) => {
     onFocusPane?.();
     if (isReadOnly || isLaserMode || effectiveEraseMode) return;
 
-    const bodyEl = bodyRef.current;
     const cardEl = cardRef.current;
     const sel = window.getSelection();
-    if (!bodyEl || !cardEl || !sel || sel.rangeCount === 0 || sel.isCollapsed) {
+    if (!cardEl || !sel || sel.rangeCount === 0 || sel.isCollapsed) {
       return;
     }
 
     const range = sel.getRangeAt(0);
-    const rawOffsets = resolveDomRangeToBodyOffsets(bodyEl, range);
+    const rawOffsets = resolveDomRangeToBodyOffsets(containerEl, range);
     if (!rawOffsets) return;
 
+    const sourceText = getDocumentTargetText(doc, targetId);
     const trimmed = trimSelectionOffsets(
-      doc.body,
+      sourceText,
       rawOffsets.start,
       rawOffsets.end
     );
@@ -221,6 +279,7 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
     // Continuous Quick Brush Modes apply immediately!
     if (brushMode === 'quick-highlight') {
       applyNewAnnotation({
+        targetId,
         start: trimmed.start,
         end: trimmed.end,
         kind: 'highlight',
@@ -231,6 +290,7 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
 
     if (brushMode === 'quick-underline') {
       applyNewAnnotation({
+        targetId,
         start: trimmed.start,
         end: trimmed.end,
         kind: 'underline',
@@ -250,19 +310,58 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
         rect.left - cardRect.left + rect.width / 2
       )
     );
-    const relY = Math.max(52, rect.top - cardRect.top + cardEl.scrollTop - 10);
+    const relY = Math.max(58, rect.top - cardRect.top - 10);
 
     setActiveAnnotationId(null);
     setShowVocabInput(false);
     setVocabDraft('');
     setPendingSelection({
+      targetId,
       start: trimmed.start,
       end: trimmed.end,
-      selectedText: doc.body.slice(trimmed.start, trimmed.end),
+      selectedText: sourceText.slice(trimmed.start, trimmed.end),
       anchorX: relX,
       anchorY: relY,
     });
   };
+
+  const triggerFlashGlow = useCallback((annotationId: string) => {
+    if (flashTimerRef.current !== null) {
+      window.clearTimeout(flashTimerRef.current);
+      flashTimerRef.current = null;
+    }
+    setFlashingAnnotationId(annotationId);
+    flashTimerRef.current = window.setTimeout(() => {
+      setFlashingAnnotationId((prev) => (prev === annotationId ? null : prev));
+      flashTimerRef.current = null;
+    }, 2400);
+
+    // Scroll first matching segment cleanly into center view
+    window.requestAnimationFrame(() => {
+      const cardEl = cardRef.current;
+      if (!cardEl) return;
+      const segments = cardEl.querySelectorAll<HTMLElement>(
+        '[data-annotation-ids]'
+      );
+      for (const el of segments) {
+        const ids = (el.dataset.annotationIds || '').split(/\s+/);
+        if (ids.includes(annotationId)) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          break;
+        }
+      }
+    });
+  }, []);
+
+  const handleFocusAndEditAnnotation = useCallback(
+    (ann: TextAnnotationItem) => {
+      setPendingSelection(null);
+      setActiveAnnotationId(ann.id);
+      setEditingNoteDraft(ann.note ?? '');
+      triggerFlashGlow(ann.id);
+    },
+    [triggerFlashGlow]
+  );
 
   const handleSegmentClick = (
     e: React.MouseEvent,
@@ -287,7 +386,13 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
     }
 
     setPendingSelection(null);
-    setActiveAnnotationId((prev) => (prev === topAnn.id ? null : topAnn.id));
+    setActiveAnnotationId((prev) => {
+      const next = prev === topAnn.id ? null : topAnn.id;
+      if (next) {
+        triggerFlashGlow(next);
+      }
+      return next;
+    });
   };
 
   const handleCardPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -326,6 +431,19 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
     });
   };
 
+  const getTargetDisplayLabel = useCallback(
+    (ann: TextAnnotationItem): string => {
+      const targetKey = getAnnotationTargetKey(ann);
+      if (targetKey.startsWith('question:')) {
+        const qId = targetKey.slice('question:'.length);
+        const match = doc.questions?.find((q) => q.id === qId);
+        return match?.numberLabel ?? 'Câu hỏi';
+      }
+      return 'Bài đọc';
+    },
+    [doc.questions]
+  );
+
   const fontSizePx = Math.round(
     Math.max(14, Math.min(34, 18 * zoomFactor))
   );
@@ -341,6 +459,132 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
 
   const showLaserDot =
     laserPointer && laserPointer.active && laserPointer.pageId === page.id;
+
+  const renderAnnotatedParagraphs = (
+    paragraphs: ReturnType<typeof buildAnnotatedParagraphs>,
+    keyPrefix: string
+  ) =>
+    paragraphs.map((para) =>
+      para.isEmpty ? (
+        <div key={`${keyPrefix}-gap-${para.index}`} className="reading-paragraph-gap" />
+      ) : (
+        <p key={`${keyPrefix}-p-${para.index}`} className="reading-paragraph">
+          {para.segments.map((seg) => {
+            const hasAny = seg.allAnnotations.length > 0;
+            const isSelectedForEdit = Boolean(
+              activeAnnotationId &&
+                seg.allAnnotations.some((a) => a.id === activeAnnotationId)
+            );
+            const isFlashing = Boolean(
+              flashingAnnotationId &&
+                seg.allAnnotations.some((a) => a.id === flashingAnnotationId)
+            );
+
+            // Multi-channel orthogonal CSS styling so Highlight + Evidence Underline + Vocab Note
+            // NEVER visually overwrite each other even when overlapping on exact same words:
+            //  1) Highlight -> backgroundColor fill
+            //  2) Underline / Evidence -> solid crisp inset underline hugging letters (box-shadow)
+            //  3) Vocab Note -> violet wavy underline positioned on lower offset track + tiny corner dot
+            const inlineStyle: React.CSSProperties = {};
+            if (seg.highlight) {
+              inlineStyle.backgroundColor = `${seg.highlight.color}55`;
+            }
+            if (seg.underline) {
+              inlineStyle.boxShadow = `inset 0 -2.5px 0 ${seg.underline.color}`;
+              inlineStyle.paddingBottom = '2px';
+            }
+            if (seg.vocab) {
+              inlineStyle.textDecorationLine = 'underline';
+              inlineStyle.textDecorationStyle = 'wavy';
+              inlineStyle.textDecorationColor = seg.vocab.color;
+              inlineStyle.textDecorationThickness = '1.8px';
+              inlineStyle.textUnderlineOffset = seg.underline ? '6px' : '4px';
+            }
+
+            const tooltipParts: string[] = [];
+            if (seg.vocab?.note) {
+              tooltipParts.push(`Từ vựng: ${seg.vocab.note}`);
+            }
+            if (seg.underline?.evidenceLabel) {
+              tooltipParts.push(`Dẫn chứng ${seg.underline.evidenceLabel}`);
+            }
+            if (seg.highlight) {
+              tooltipParts.push('Highlight');
+            }
+
+            return (
+              <React.Fragment key={`${keyPrefix}-${seg.start}-${seg.end}`}>
+                <span
+                  data-char-start={seg.start}
+                  data-char-end={seg.end}
+                  data-annotation-ids={
+                    hasAny
+                      ? seg.allAnnotations.map((a) => a.id).join(' ')
+                      : undefined
+                  }
+                  data-flashing={isFlashing ? 'true' : undefined}
+                  className={`reading-segment ${
+                    hasAny ? 'has-annotation' : ''
+                  } ${seg.underline ? 'has-underline' : ''} ${
+                    seg.vocab ? 'has-vocab' : ''
+                  } ${isSelectedForEdit ? 'is-inspected' : ''} ${
+                    isFlashing ? 'is-flashing-glow' : ''
+                  }`}
+                  style={inlineStyle}
+                  title={
+                    tooltipParts.length > 0
+                      ? tooltipParts.join(' • ')
+                      : undefined
+                  }
+                  onClick={(e) => handleSegmentClick(e, seg.allAnnotations)}
+                >
+                  {seg.text}
+                </span>
+
+                {seg.endingEvidence.map((ev) => (
+                  <span
+                    key={`ev-${ev.id}`}
+                    data-ignore-offset="true"
+                    className={`reading-evidence-badge ${
+                      flashingAnnotationId === ev.id ? 'is-flashing-glow' : ''
+                    }`}
+                    data-testid={`evidence-badge-${ev.evidenceLabel}`}
+                    style={{
+                      backgroundColor: ev.color,
+                    }}
+                    onClick={(e) => handleSegmentClick(e, [ev])}
+                    title={`Dẫn chứng ${ev.evidenceLabel} (bấm để sửa/xóa)`}
+                  >
+                    {ev.evidenceLabel}
+                  </span>
+                ))}
+
+                {seg.endingVocab.map((vb) => (
+                  <span
+                    key={`vb-${vb.id}`}
+                    data-ignore-offset="true"
+                    className={`reading-vocab-dot-marker ${
+                      flashingAnnotationId === vb.id ? 'is-flashing-glow' : ''
+                    }`}
+                    data-testid="vocab-dot-marker"
+                    style={{ backgroundColor: vb.color }}
+                    onClick={(e) => handleSegmentClick(e, [vb])}
+                    title={
+                      vb.note
+                        ? `Từ vựng: ${vb.note} (bấm để sửa)`
+                        : 'Ghi chú từ vựng (bấm để sửa)'
+                    }
+                    aria-label={
+                      vb.note ? `Từ vựng: ${vb.note}` : 'Ghi chú từ vựng'
+                    }
+                  />
+                ))}
+              </React.Fragment>
+            );
+          })}
+        </p>
+      )
+    );
 
   return (
     <div
@@ -364,17 +608,26 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
           }
         }}
       >
-        {paneLabel && <div className="pane-floating-badge">{paneLabel}</div>}
-
         {/* Top Reading Toolbar Strip */}
         <div className="reading-card-topbar">
-          <div className="reading-doc-badge">
-            <BookMarked size={15} />
-            <span>
-              {doc.kind === 'questions'
-                ? 'Câu hỏi đọc hiểu'
-                : 'Bài đọc tương tác'}
-            </span>
+          <div className="reading-topbar-left">
+            {paneLabel && (
+              <span
+                className={`reading-pane-pill ${
+                  isFocusedPane ? 'is-focused' : ''
+                }`}
+              >
+                {paneLabel}
+              </span>
+            )}
+            <div className="reading-doc-badge">
+              <BookMarked size={15} />
+              <span>
+                {doc.kind === 'questions'
+                  ? 'Câu hỏi đọc hiểu'
+                  : 'Bài đọc tương tác'}
+              </span>
+            </div>
           </div>
 
           {!isReadOnly && (
@@ -393,7 +646,7 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
                 }`}
                 data-testid="reading-tool-select"
                 onClick={() => setBrushMode('select')}
-                title="Quét chọn chữ để mở menu nổi (Highlight, Gạch chân Q1/Q2, Gắn Note từ vựng)"
+                title="Quét chọn chữ trên bài đọc hoặc câu hỏi để mở menu nổi"
               >
                 <MousePointer size={14} />
                 <span>Bôi chữ (Menu)</span>
@@ -495,7 +748,7 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
           </h2>
         </header>
 
-        {/* Floating Selection Popover (Menu nổi khi bôi chữ) */}
+        {/* Floating Selection Popover (Menu nổi khi bôi chữ ở cả Bài đọc & Câu hỏi) */}
         {pendingSelection && !isReadOnly && (
           <div
             className="reading-selection-popover"
@@ -519,6 +772,7 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
                       title="Highlight màu này"
                       onClick={() =>
                         applyNewAnnotation({
+                          targetId: pendingSelection.targetId,
                           start: pendingSelection.start,
                           end: pendingSelection.end,
                           kind: 'highlight',
@@ -533,6 +787,7 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
                     data-testid="btn-selection-highlight"
                     onClick={() =>
                       applyNewAnnotation({
+                        targetId: pendingSelection.targetId,
                         start: pendingSelection.start,
                         end: pendingSelection.end,
                         kind: 'highlight',
@@ -550,6 +805,7 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
                     data-testid="btn-selection-underline"
                     onClick={() =>
                       applyNewAnnotation({
+                        targetId: pendingSelection.targetId,
                         start: pendingSelection.start,
                         end: pendingSelection.end,
                         kind: 'underline',
@@ -594,6 +850,7 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
                       data-testid={`btn-selection-evidence-${tag}`}
                       onClick={() =>
                         applyNewAnnotation({
+                          targetId: pendingSelection.targetId,
                           start: pendingSelection.start,
                           end: pendingSelection.end,
                           kind: 'underline',
@@ -614,6 +871,7 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
                   e.preventDefault();
                   if (!vocabDraft.trim()) return;
                   applyNewAnnotation({
+                    targetId: pendingSelection.targetId,
                     start: pendingSelection.start,
                     end: pendingSelection.end,
                     kind: 'vocab',
@@ -623,7 +881,10 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
                 }}
               >
                 <div className="vocab-target-word">
-                  Từ/cụm: <strong>“{pendingSelection.selectedText.slice(0, 45)}”</strong>
+                  Từ/cụm:{' '}
+                  <strong>
+                    “{pendingSelection.selectedText.slice(0, 45)}”
+                  </strong>
                 </div>
                 <div className="vocab-input-row">
                   <input
@@ -660,175 +921,16 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
         {/* Selectable Passage / Intro Text Body */}
         {doc.body.trim().length > 0 && (
           <div
-            ref={bodyRef}
             className="reading-passage-body"
             data-testid="reading-passage-body"
             style={{ fontSize: `${fontSizePx}px` }}
-            onMouseUp={handlePassageMouseUp}
+            onMouseUp={(e) => handleTargetMouseUp('body', e.currentTarget)}
           >
-            {paragraphs.map((para) =>
-              para.isEmpty ? (
-                <div key={para.index} className="reading-paragraph-gap" />
-              ) : (
-                <p key={para.index} className="reading-paragraph">
-                  {para.segments.map((seg) => {
-                    const hasAny = seg.allAnnotations.length > 0;
-                    const inlineStyle: React.CSSProperties = {};
-                    if (seg.highlight) {
-                      inlineStyle.backgroundColor = `${seg.highlight.color}55`;
-                    }
-                    if (seg.underline) {
-                      inlineStyle.textDecorationLine = 'underline';
-                      inlineStyle.textDecorationColor = seg.underline.color;
-                      inlineStyle.textDecorationThickness = '2.5px';
-                      inlineStyle.textUnderlineOffset = '4px';
-                    } else if (seg.vocab) {
-                      inlineStyle.borderBottom = `2px dashed ${seg.vocab.color}`;
-                    }
-
-                    return (
-                      <React.Fragment key={`${seg.start}-${seg.end}`}>
-                        <span
-                          data-char-start={seg.start}
-                          data-char-end={seg.end}
-                          className={`reading-segment ${
-                            hasAny ? 'has-annotation' : ''
-                          } ${seg.vocab ? 'has-vocab' : ''}`}
-                          style={inlineStyle}
-                          title={
-                            seg.vocab?.note
-                              ? `Từ vựng: ${seg.vocab.note}`
-                              : undefined
-                          }
-                          onClick={(e) =>
-                            handleSegmentClick(e, seg.allAnnotations)
-                          }
-                        >
-                          {seg.text}
-                        </span>
-
-                        {seg.endingEvidence.map((ev) => (
-                          <span
-                            key={`ev-${ev.id}`}
-                            data-ignore-offset="true"
-                            className="reading-evidence-badge"
-                            data-testid={`evidence-badge-${ev.evidenceLabel}`}
-                            style={{
-                              backgroundColor: ev.color,
-                            }}
-                            onClick={(e) => handleSegmentClick(e, [ev])}
-                            title={`Dẫn chứng ${ev.evidenceLabel}`}
-                          >
-                            {ev.evidenceLabel}
-                          </span>
-                        ))}
-
-                        {seg.endingVocab.map((vb) => (
-                          <span
-                            key={`vb-${vb.id}`}
-                            data-ignore-offset="true"
-                            className="reading-vocab-badge"
-                            data-testid="vocab-inline-badge"
-                            onClick={(e) => handleSegmentClick(e, [vb])}
-                            title={vb.note || 'Ghi chú từ vựng'}
-                          >
-                            <StickyNote size={12} />
-                            {vb.note && (
-                              <span className="vocab-inline-preview">
-                                {vb.note}
-                              </span>
-                            )}
-                          </span>
-                        ))}
-                      </React.Fragment>
-                    );
-                  })}
-                </p>
-              )
-            )}
+            {renderAnnotatedParagraphs(bodyParagraphs, 'body')}
           </div>
         )}
 
-        {/* Active Inspected Annotation Inspector Card */}
-        {inspectedAnnotation && (
-          <div
-            className="reading-inspector-bar"
-            data-testid="reading-annotation-inspector"
-          >
-            <div className="inspector-quote">
-              <strong>
-                “{doc.body
-                  .slice(inspectedAnnotation.start, inspectedAnnotation.end)
-                  .slice(0, 60)}”
-              </strong>
-              {inspectedAnnotation.evidenceLabel && (
-                <span className="inspector-tag">
-                  Dẫn chứng {inspectedAnnotation.evidenceLabel}
-                </span>
-              )}
-            </div>
-
-            {inspectedAnnotation.kind === 'vocab' && (
-              <div className="inspector-note-edit">
-                {!isReadOnly ? (
-                  <>
-                    <input
-                      type="text"
-                      className="vocab-note-input"
-                      value={editingNoteDraft}
-                      onChange={(e) => setEditingNoteDraft(e.target.value)}
-                      placeholder="Ghi chú từ vựng..."
-                    />
-                    <button
-                      type="button"
-                      className="popover-action-btn is-primary"
-                      onClick={() => {
-                        onUpsertAnnotation({
-                          ...inspectedAnnotation,
-                          note: editingNoteDraft.trim(),
-                        });
-                        setActiveAnnotationId(null);
-                      }}
-                    >
-                      <Check size={13} />
-                      <span>Cập nhật</span>
-                    </button>
-                  </>
-                ) : (
-                  <span className="inspector-readonly-note">
-                    {inspectedAnnotation.note}
-                  </span>
-                )}
-              </div>
-            )}
-
-            <div className="inspector-actions">
-              {!isReadOnly && (
-                <button
-                  type="button"
-                  className="popover-action-btn is-danger"
-                  data-testid="btn-remove-annotation"
-                  onClick={() => {
-                    onDeleteAnnotation(inspectedAnnotation.id);
-                    setActiveAnnotationId(null);
-                  }}
-                >
-                  <Trash2 size={13} />
-                  <span>Xóa đánh dấu</span>
-                </button>
-              )}
-              <button
-                type="button"
-                className="popover-close-btn"
-                onClick={() => setActiveAnnotationId(null)}
-              >
-                <X size={14} />
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Interactive Questions & Answer Inputs (for Questions Page) */}
+        {/* Interactive Questions & Answer Inputs (Question prompts ALSO support full text annotation!) */}
         {doc.questions && doc.questions.length > 0 && (
           <section
             className="reading-questions-list"
@@ -836,20 +938,37 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
           >
             {doc.questions.map((q) => {
               const answerVal = questionAnswers[q.id] ?? '';
+              const qTargetId = `question:${q.id}`;
+              const qParagraphs = questionParagraphsMap.get(q.id) ?? [];
               return (
                 <div
                   key={q.id}
                   className="reading-question-card"
                   data-testid={`reading-question-card-${q.numberLabel}`}
                 >
-                  <label
+                  <div
                     className="reading-question-prompt"
-                    htmlFor={`q-input-${page.id}-${q.id}`}
                     style={{ fontSize: `${Math.max(15, fontSizePx - 1)}px` }}
                   >
-                    <span className="question-num-chip">{q.numberLabel}</span>
-                    <span>{q.prompt}</span>
-                  </label>
+                    <label
+                      className="question-num-chip"
+                      htmlFor={`q-input-${page.id}-${q.id}`}
+                    >
+                      {q.numberLabel}
+                    </label>
+                    <div
+                      className="reading-question-text"
+                      data-testid={`reading-question-text-${q.numberLabel}`}
+                      onMouseUp={(e) =>
+                        handleTargetMouseUp(qTargetId, e.currentTarget)
+                      }
+                    >
+                      {renderAnnotatedParagraphs(
+                        qParagraphs,
+                        `q-${q.numberLabel}`
+                      )}
+                    </div>
+                  </div>
                   <textarea
                     id={`q-input-${page.id}-${q.id}`}
                     className="reading-question-textarea"
@@ -875,7 +994,166 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
           </section>
         )}
 
-        {/* Summary Tray: Saved Vocabulary Notes & Underlined Evidence */}
+        {/* Active Inspected Annotation Inspector / Editor (sticky so always reachable after clicking Summary chips) */}
+        {inspectedAnnotation && (
+          <div
+            className="reading-inspector-bar"
+            data-testid="reading-annotation-inspector"
+          >
+            <div className="inspector-quote">
+              <span className="inspector-source-pill">
+                {getTargetDisplayLabel(inspectedAnnotation)}
+              </span>
+              <strong>
+                “
+                {getDocumentTargetText(
+                  doc,
+                  getAnnotationTargetKey(inspectedAnnotation)
+                )
+                  .slice(inspectedAnnotation.start, inspectedAnnotation.end)
+                  .slice(0, 60)}
+                ”
+              </strong>
+              {inspectedAnnotation.evidenceLabel && (
+                <span className="inspector-tag">
+                  Dẫn chứng {inspectedAnnotation.evidenceLabel}
+                </span>
+              )}
+            </div>
+
+            {!isReadOnly && (
+              <div className="inspector-edit-controls">
+                {/* Color Swatches */}
+                <div className="inspector-swatches">
+                  {(inspectedAnnotation.kind === 'underline'
+                    ? UNDERLINE_SWATCHES
+                    : QUICK_HIGHLIGHT_SWATCHES
+                  ).map((hex) => (
+                    <button
+                      key={hex}
+                      type="button"
+                      className={`inspector-swatch-btn ${
+                        inspectedAnnotation.color.toLowerCase() ===
+                        hex.toLowerCase()
+                          ? 'is-selected'
+                          : ''
+                      }`}
+                      style={{ backgroundColor: hex }}
+                      title="Đổi màu đánh dấu"
+                      onClick={() => {
+                        onUpsertAnnotation({
+                          ...inspectedAnnotation,
+                          color: hex,
+                        });
+                        triggerFlashGlow(inspectedAnnotation.id);
+                      }}
+                    />
+                  ))}
+                </div>
+
+                {/* Evidence tag editor for underline/evidence */}
+                {inspectedAnnotation.kind === 'underline' && (
+                  <select
+                    className="reading-evidence-select"
+                    data-testid="inspector-evidence-select"
+                    value={inspectedAnnotation.evidenceLabel ?? ''}
+                    onChange={(e) => {
+                      onUpsertAnnotation({
+                        ...inspectedAnnotation,
+                        evidenceLabel: e.target.value || undefined,
+                      });
+                      triggerFlashGlow(inspectedAnnotation.id);
+                    }}
+                    aria-label="Đổi nhãn dẫn chứng"
+                  >
+                    <option value="">Chỉ gạch chân</option>
+                    {DEFAULT_EVIDENCE_TAGS.map((tag) => (
+                      <option key={tag} value={tag}>
+                        Dẫn chứng {tag}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {/* Note editor (always available for vocab, and optional memo for evidence/highlight) */}
+                <form
+                  className="inspector-note-edit"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    onUpsertAnnotation({
+                      ...inspectedAnnotation,
+                      note: editingNoteDraft.trim() || undefined,
+                    });
+                    triggerFlashGlow(inspectedAnnotation.id);
+                  }}
+                >
+                  <input
+                    type="text"
+                    className="vocab-note-input"
+                    data-testid="inspector-note-input"
+                    value={editingNoteDraft}
+                    onChange={(e) => setEditingNoteDraft(e.target.value)}
+                    placeholder={
+                      inspectedAnnotation.kind === 'vocab'
+                        ? 'Sửa ghi chú từ vựng...'
+                        : 'Thêm ghi chú / giải thích (tùy chọn)...'
+                    }
+                  />
+                  <button
+                    type="submit"
+                    className="popover-action-btn is-primary"
+                    data-testid="btn-update-annotation"
+                  >
+                    <Check size={13} />
+                    <span>Lưu sửa</span>
+                  </button>
+                </form>
+              </div>
+            )}
+
+            {isReadOnly && inspectedAnnotation.note && (
+              <span className="inspector-readonly-note">
+                {inspectedAnnotation.note}
+              </span>
+            )}
+
+            <div className="inspector-actions">
+              <button
+                type="button"
+                className="popover-action-btn is-subtle-locate"
+                data-testid="btn-locate-annotation"
+                onClick={() => triggerFlashGlow(inspectedAnnotation.id)}
+                title="Phát sáng vị trí trong bài"
+              >
+                <span>Tìm vị trí</span>
+              </button>
+              {!isReadOnly && (
+                <button
+                  type="button"
+                  className="popover-action-btn is-danger"
+                  data-testid="btn-remove-annotation"
+                  onClick={() => {
+                    onDeleteAnnotation(inspectedAnnotation.id);
+                    setActiveAnnotationId(null);
+                  }}
+                >
+                  <Trash2 size={13} />
+                  <span>Xóa dấu</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="popover-close-btn"
+                onClick={() => setActiveAnnotationId(null)}
+                aria-label="Đóng thanh chỉnh sửa"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Summary Tray: Clickable Vocab & Evidence Chips (click -> scroll & glow + open editor!) */}
         {(vocabList.length > 0 || evidenceList.length > 0) && (
           <footer
             className="reading-summary-panel"
@@ -885,31 +1163,68 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
               <div className="reading-summary-block">
                 <h4>
                   <StickyNote size={14} />
-                  <span>Sổ từ vựng đã gắn ({vocabList.length})</span>
+                  <span>
+                    Sổ từ vựng đã gắn ({vocabList.length}) — bấm để xem & sửa
+                  </span>
                 </h4>
                 <div className="reading-vocab-chips">
-                  {vocabList.map((v) => (
-                    <div
-                      key={v.id}
-                      className="vocab-summary-chip"
-                      data-testid="vocab-summary-item"
-                    >
-                      <strong>
-                        {doc.body.slice(v.start, v.end).replace(/\s+/g, ' ')}
-                      </strong>
-                      {v.note && <span>: {v.note}</span>}
-                      {!isReadOnly && (
-                        <button
-                          type="button"
-                          className="chip-remove-btn"
-                          onClick={() => onDeleteAnnotation(v.id)}
-                          aria-label="Xóa note từ vựng"
-                        >
-                          <X size={12} />
-                        </button>
-                      )}
-                    </div>
-                  ))}
+                  {vocabList.map((v) => {
+                    const sourceText = getDocumentTargetText(
+                      doc,
+                      getAnnotationTargetKey(v)
+                    );
+                    const quote = sourceText
+                      .slice(v.start, v.end)
+                      .replace(/\s+/g, ' ');
+                    const targetLabel = getTargetDisplayLabel(v);
+                    const isSelected = activeAnnotationId === v.id;
+                    return (
+                      <div
+                        key={v.id}
+                        role="button"
+                        tabIndex={0}
+                        className={`vocab-summary-chip is-clickable ${
+                          isSelected ? 'is-selected' : ''
+                        }`}
+                        data-testid="vocab-summary-item"
+                        onClick={() => handleFocusAndEditAnnotation(v)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            handleFocusAndEditAnnotation(v);
+                          }
+                        }}
+                        title="Bấm để phát sáng vị trí trong bài & chỉnh sửa note"
+                      >
+                        {targetLabel !== 'Bài đọc' && (
+                          <span className="summary-source-tag">
+                            {targetLabel}
+                          </span>
+                        )}
+                        <strong>{quote}</strong>
+                        {v.note && <span>: {v.note}</span>}
+                        {!isReadOnly && (
+                          <Pencil size={11} className="chip-edit-icon" />
+                        )}
+                        {!isReadOnly && (
+                          <button
+                            type="button"
+                            className="chip-remove-btn"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onDeleteAnnotation(v.id);
+                              if (activeAnnotationId === v.id) {
+                                setActiveAnnotationId(null);
+                              }
+                            }}
+                            aria-label="Xóa note từ vựng"
+                          >
+                            <X size={12} />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -918,36 +1233,77 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
               <div className="reading-summary-block">
                 <h4>
                   <Underline size={14} />
-                  <span>Dẫn chứng đã gạch chân ({evidenceList.length})</span>
+                  <span>
+                    Dẫn chứng đã gạch chân ({evidenceList.length}) — bấm để xem
+                    & sửa
+                  </span>
                 </h4>
                 <div className="reading-evidence-chips">
-                  {evidenceList.map((ev) => (
-                    <div
-                      key={ev.id}
-                      className="evidence-summary-chip"
-                      data-testid={`evidence-summary-${ev.evidenceLabel}`}
-                    >
-                      <span
-                        className="evidence-chip-tag"
-                        style={{ backgroundColor: ev.color }}
+                  {evidenceList.map((ev) => {
+                    const sourceText = getDocumentTargetText(
+                      doc,
+                      getAnnotationTargetKey(ev)
+                    );
+                    const quote = sourceText.slice(ev.start, ev.end).slice(0, 70);
+                    const targetLabel = getTargetDisplayLabel(ev);
+                    const isSelected = activeAnnotationId === ev.id;
+                    return (
+                      <div
+                        key={ev.id}
+                        role="button"
+                        tabIndex={0}
+                        className={`evidence-summary-chip is-clickable ${
+                          isSelected ? 'is-selected' : ''
+                        }`}
+                        data-testid={`evidence-summary-${ev.evidenceLabel}`}
+                        onClick={() => handleFocusAndEditAnnotation(ev)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            handleFocusAndEditAnnotation(ev);
+                          }
+                        }}
+                        title="Bấm để phát sáng vị trí trong bài & chỉnh sửa dẫn chứng"
                       >
-                        {ev.evidenceLabel}
-                      </span>
-                      <span className="evidence-chip-quote">
-                        “{doc.body.slice(ev.start, ev.end).slice(0, 70)}”
-                      </span>
-                      {!isReadOnly && (
-                        <button
-                          type="button"
-                          className="chip-remove-btn"
-                          onClick={() => onDeleteAnnotation(ev.id)}
-                          aria-label="Xóa dẫn chứng"
+                        <span
+                          className="evidence-chip-tag"
+                          style={{ backgroundColor: ev.color }}
                         >
-                          <X size={12} />
-                        </button>
-                      )}
-                    </div>
-                  ))}
+                          {ev.evidenceLabel}
+                        </span>
+                        {targetLabel !== 'Bài đọc' && (
+                          <span className="summary-source-tag">
+                            {targetLabel}
+                          </span>
+                        )}
+                        <span className="evidence-chip-quote">“{quote}”</span>
+                        {ev.note && (
+                          <span className="evidence-chip-note">
+                            — {ev.note}
+                          </span>
+                        )}
+                        {!isReadOnly && (
+                          <Pencil size={11} className="chip-edit-icon" />
+                        )}
+                        {!isReadOnly && (
+                          <button
+                            type="button"
+                            className="chip-remove-btn"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onDeleteAnnotation(ev.id);
+                              if (activeAnnotationId === ev.id) {
+                                setActiveAnnotationId(null);
+                              }
+                            }}
+                            aria-label="Xóa dẫn chứng"
+                          >
+                            <X size={12} />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}

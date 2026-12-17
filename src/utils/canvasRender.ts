@@ -12,7 +12,11 @@ import type {
   WorkSnapshot,
   WorksheetPage,
 } from '../types';
-import { buildAnnotatedParagraphs } from './readingTextLogic';
+import {
+  buildAnnotatedParagraphs,
+  getAnnotationTargetKey,
+  getDocumentTargetText,
+} from './readingTextLogic';
 
 export type LockedAxis = 'x' | 'y';
 
@@ -363,7 +367,10 @@ export function renderTextPageToCanvas(
   const width = page.naturalWidth || 1000;
   const annotations = snapshot.textAnnotations ?? [];
   const answers = snapshot.questionAnswers ?? {};
-  const paragraphs = buildAnnotatedParagraphs(doc.body, annotations);
+  const bodyAnnotations = annotations.filter(
+    (a) => getAnnotationTargetKey(a) === 'body'
+  );
+  const paragraphs = buildAnnotatedParagraphs(doc.body, bodyAnnotations);
 
   // Estimate height dynamically so long passages or Q&A lists never clip
   const estimatedBodyLines = Math.max(
@@ -422,102 +429,126 @@ export function renderTextPageToCanvas(
   ctx.stroke();
   cursorY += 36;
 
+  const drawAnnotatedParagraphBlock = (
+    targetParagraphs: ReturnType<typeof buildAnnotatedParagraphs>,
+    startX: number,
+    maxLineRight: number,
+    fontSpec: string,
+    lineStep: number,
+    paraGapAfter: number
+  ) => {
+    ctx.font = fontSpec;
+    for (const para of targetParagraphs) {
+      if (para.isEmpty) {
+        cursorY += 16;
+        continue;
+      }
+      let cursorX = startX;
+
+      for (const seg of para.segments) {
+        const tokens = seg.text.split(/(\s+)/).filter((t) => t.length > 0);
+        for (const token of tokens) {
+          const isSpace = /^\s+$/.test(token);
+          const tokenWidth = ctx.measureText(token).width;
+          if (!isSpace && cursorX + tokenWidth > maxLineRight && cursorX > startX) {
+            cursorX = startX;
+            cursorY += lineStep;
+          }
+          if (isSpace && cursorX === startX) {
+            continue;
+          }
+
+          if (seg.highlight) {
+            ctx.save();
+            ctx.globalAlpha = 0.34;
+            ctx.fillStyle = seg.highlight.color;
+            ctx.fillRect(cursorX, cursorY - 19, tokenWidth, 25);
+            ctx.restore();
+          }
+
+          if (seg.underline) {
+            ctx.save();
+            ctx.strokeStyle = seg.underline.color;
+            ctx.lineWidth = 2.4;
+            ctx.beginPath();
+            ctx.moveTo(cursorX, cursorY + 4);
+            ctx.lineTo(cursorX + tokenWidth, cursorY + 4);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          if (seg.vocab) {
+            ctx.save();
+            ctx.setLineDash([3, 3]);
+            ctx.strokeStyle = seg.vocab.color;
+            ctx.lineWidth = 2;
+            const vocabLineY = seg.underline ? cursorY + 9 : cursorY + 6;
+            ctx.beginPath();
+            ctx.moveTo(cursorX, vocabLineY);
+            ctx.lineTo(cursorX + tokenWidth, vocabLineY);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          ctx.fillStyle = '#0f172a';
+          ctx.font = fontSpec;
+          ctx.fillText(token, cursorX, cursorY);
+          cursorX += tokenWidth;
+        }
+
+        for (const ev of seg.endingEvidence) {
+          const label = `[${ev.evidenceLabel}]`;
+          ctx.save();
+          ctx.font = `700 13px ${WORKSHEET_FONT_FAMILY}`;
+          const lw = ctx.measureText(label).width + 6;
+          if (cursorX + lw > maxLineRight) {
+            cursorX = startX;
+            cursorY += lineStep;
+          }
+          ctx.fillStyle = ev.color;
+          ctx.fillText(label, cursorX + 2, cursorY - 4);
+          cursorX += lw;
+          ctx.restore();
+        }
+      }
+
+      cursorY += lineStep + paraGapAfter;
+    }
+  };
+
   // Body paragraphs with token-level highlights, underlines & badges
-  const bodyFontSize = 20;
-  const lineHeight = 34;
-  ctx.font = `500 ${bodyFontSize}px ${WORKSHEET_FONT_FAMILY}`;
-
-  for (const para of paragraphs) {
-    if (para.isEmpty) {
-      cursorY += 16;
-      continue;
-    }
-    let cursorX = padX;
-
-    for (const seg of para.segments) {
-      const tokens = seg.text.split(/(\s+)/).filter((t) => t.length > 0);
-      for (const token of tokens) {
-        const isSpace = /^\s+$/.test(token);
-        const tokenWidth = ctx.measureText(token).width;
-        if (!isSpace && cursorX + tokenWidth > width - padX && cursorX > padX) {
-          cursorX = padX;
-          cursorY += lineHeight;
-        }
-        if (isSpace && cursorX === padX) {
-          continue;
-        }
-
-        if (seg.highlight) {
-          ctx.save();
-          ctx.globalAlpha = 0.34;
-          ctx.fillStyle = seg.highlight.color;
-          ctx.fillRect(cursorX, cursorY - 20, tokenWidth, 26);
-          ctx.restore();
-        }
-
-        if (seg.underline) {
-          ctx.save();
-          ctx.strokeStyle = seg.underline.color;
-          ctx.lineWidth = 2.5;
-          ctx.beginPath();
-          ctx.moveTo(cursorX, cursorY + 5);
-          ctx.lineTo(cursorX + tokenWidth, cursorY + 5);
-          ctx.stroke();
-          ctx.restore();
-        }
-
-        if (seg.vocab) {
-          ctx.save();
-          ctx.setLineDash([3, 3]);
-          ctx.strokeStyle = seg.vocab.color;
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.moveTo(cursorX, cursorY + 7);
-          ctx.lineTo(cursorX + tokenWidth, cursorY + 7);
-          ctx.stroke();
-          ctx.restore();
-        }
-
-        ctx.fillStyle = '#0f172a';
-        ctx.font = `500 ${bodyFontSize}px ${WORKSHEET_FONT_FAMILY}`;
-        ctx.fillText(token, cursorX, cursorY);
-        cursorX += tokenWidth;
-      }
-
-      for (const ev of seg.endingEvidence) {
-        const label = `[${ev.evidenceLabel}]`;
-        ctx.save();
-        ctx.font = `700 13px ${WORKSHEET_FONT_FAMILY}`;
-        const lw = ctx.measureText(label).width + 6;
-        if (cursorX + lw > width - padX) {
-          cursorX = padX;
-          cursorY += lineHeight;
-        }
-        ctx.fillStyle = ev.color;
-        ctx.fillText(label, cursorX + 2, cursorY - 4);
-        cursorX += lw;
-        ctx.restore();
-      }
-    }
-
-    cursorY += lineHeight + 10;
-  }
+  drawAnnotatedParagraphBlock(
+    paragraphs,
+    padX,
+    width - padX,
+    `500 20px ${WORKSHEET_FONT_FAMILY}`,
+    34,
+    10
+  );
 
   // Questions & Student Answers section
   if (doc.questions && doc.questions.length > 0) {
     cursorY += 16;
     for (const q of doc.questions) {
-      ctx.font = `700 19px ${WORKSHEET_FONT_FAMILY}`;
-      ctx.fillStyle = '#0f172a';
-      const promptLines = wrapWordsToWidth(
-        ctx,
-        `${q.numberLabel}. ${q.prompt}`,
-        maxWidth
+      const qTargetId = `question:${q.id}`;
+      const qAnnotations = annotations.filter(
+        (a) => getAnnotationTargetKey(a) === qTargetId
       );
-      for (const pl of promptLines) {
-        ctx.fillText(pl, padX, cursorY);
-        cursorY += 28;
-      }
+      ctx.font = `700 19px ${WORKSHEET_FONT_FAMILY}`;
+      ctx.fillStyle = '#1d4ed8';
+      const prefix = `${q.numberLabel}. `;
+      ctx.fillText(prefix, padX, cursorY);
+      const prefixW = ctx.measureText(prefix).width;
+
+      const qParagraphs = buildAnnotatedParagraphs(q.prompt, qAnnotations);
+      drawAnnotatedParagraphBlock(
+        qParagraphs,
+        padX + prefixW,
+        width - padX,
+        `700 19px ${WORKSHEET_FONT_FAMILY}`,
+        28,
+        4
+      );
 
       const ansText = (answers[q.id] ?? '').trim() || '(Chưa trả lời)';
       ctx.font = `600 18px ${WORKSHEET_FONT_FAMILY}`;
@@ -548,10 +579,15 @@ export function renderTextPageToCanvas(
 
     ctx.font = `500 16px ${WORKSHEET_FONT_FAMILY}`;
     for (const v of vocabNotes) {
-      const word = doc.body.slice(v.start, v.end).replace(/\s+/g, ' ').trim();
+      const targetKey = getAnnotationTargetKey(v);
+      const srcText = getDocumentTargetText(doc, targetKey);
+      const word = srcText.slice(v.start, v.end).replace(/\s+/g, ' ').trim();
+      const prefix = targetKey.startsWith('question:')
+        ? `[${doc.questions?.find((q) => q.id === targetKey.slice('question:'.length))?.numberLabel ?? 'Câu hỏi'}] `
+        : '';
       const entryLines = wrapWordsToWidth(
         ctx,
-        `• ${word}: ${v.note}`,
+        `• ${prefix}${word}: ${v.note}`,
         maxWidth
       );
       ctx.fillStyle = '#334155';

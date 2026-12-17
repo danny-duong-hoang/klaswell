@@ -4,6 +4,8 @@ import {
   TEXT_PAGE_NATURAL_WIDTH,
   buildAnnotatedParagraphs,
   createTextWorksheetPage,
+  getAnnotationTargetKey,
+  getDocumentTargetText,
   parseQuestionsFromLines,
   trimSelectionOffsets,
   upsertTextAnnotation,
@@ -131,5 +133,50 @@ describe('Interactive Reading & Text Annotation logic', () => {
       evidenceLabel: 'Q1',
     });
     expect(addedDiffKind).toHaveLength(2);
+  });
+
+  it('scopes annotations separately across body and individual question prompts', () => {
+    const doc = {
+      kind: 'questions' as const,
+      title: 'Questions',
+      body: 'Read carefully.',
+      questions: [
+        { id: 'q-1', numberLabel: 'Q1', prompt: 'Why did Maya climb early?' },
+        { id: 'q-2', numberLabel: 'Q2', prompt: 'What did she observe?' },
+      ],
+    };
+    expect(getDocumentTargetText(doc, 'body')).toBe('Read carefully.');
+    expect(getDocumentTargetText(doc, 'question:q-1')).toBe(
+      'Why did Maya climb early?'
+    );
+    expect(getAnnotationTargetKey({ targetId: undefined })).toBe('body');
+    expect(getAnnotationTargetKey({ targetId: 'question:q-1' })).toBe(
+      'question:q-1'
+    );
+
+    const bodyNote: TextAnnotationItem = {
+      id: 'a-body',
+      kind: 'highlight',
+      start: 0,
+      end: 4,
+      color: '#facc15',
+    };
+    const qNote: TextAnnotationItem = {
+      id: 'a-q1',
+      targetId: 'question:q-1',
+      kind: 'highlight',
+      start: 0,
+      end: 4,
+      color: '#facc15',
+    };
+    const both = upsertTextAnnotation([bodyNote], qNote);
+    expect(both).toHaveLength(2);
+
+    const editedById = upsertTextAnnotation(both, {
+      ...qNote,
+      color: '#4ade80',
+    });
+    expect(editedById).toHaveLength(2);
+    expect(editedById.find((a) => a.id === 'a-q1')?.color).toBe('#4ade80');
   });
 });
