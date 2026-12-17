@@ -52,6 +52,8 @@ interface ReadingTextStageProps {
   selectedColour: ColourOption;
   activeGlobalTool: ToolType;
   zoomFactor: number;
+  ctrlWheelZoom?: boolean;
+  onWheelZoomStep?: (direction: 1 | -1) => void;
   snapshot: WorkSnapshot;
   onUpsertAnnotation: (annotation: TextAnnotationItem) => void;
   onDeleteAnnotation: (annotationId: string) => void;
@@ -93,6 +95,8 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
   selectedColour,
   activeGlobalTool,
   zoomFactor,
+  ctrlWheelZoom = true,
+  onWheelZoomStep,
   snapshot,
   onUpsertAnnotation,
   onDeleteAnnotation,
@@ -104,6 +108,7 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
   onLaserMove,
   onEditPageContent,
 }) => {
+  const viewportRef = useRef<HTMLDivElement | null>(null);
   const cardRef = useRef<HTMLDivElement | null>(null);
   const flashTimerRef = useRef<number | null>(null);
 
@@ -205,6 +210,23 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
       setShowVocabInput(false);
     }
   }, [isReadOnly]);
+
+  useEffect(() => {
+    const viewportEl = viewportRef.current;
+    if (!viewportEl || !ctrlWheelZoom || !onWheelZoomStep) return;
+
+    const handleWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.deltaY === 0) return;
+      onFocusPane?.();
+      onWheelZoomStep(e.deltaY < 0 ? 1 : -1);
+    };
+
+    viewportEl.addEventListener('wheel', handleWheel, { passive: false });
+    return () => viewportEl.removeEventListener('wheel', handleWheel);
+  }, [ctrlWheelZoom, onWheelZoomStep, onFocusPane]);
 
   useEffect(() => {
     return () => {
@@ -453,7 +475,7 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
   );
 
   const fontSizePx = Math.round(
-    Math.max(14, Math.min(34, 18 * zoomFactor))
+    Math.max(10, Math.min(44, 18 * zoomFactor))
   );
 
   const vocabList = useMemo(
@@ -596,6 +618,7 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
 
   return (
     <div
+      ref={viewportRef}
       className={`stage-viewport reading-stage-viewport ${
         isFocusedPane ? 'is-focused-pane' : 'is-unfocused-pane'
       }`}
@@ -751,7 +774,11 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
 
         {/* Document Title */}
         <header className="reading-doc-header">
-          <h2 className="reading-doc-title" data-testid="reading-doc-title">
+          <h2
+            className="reading-doc-title"
+            data-testid="reading-doc-title"
+            style={{ fontSize: `${Math.round(fontSizePx * 1.28)}px` }}
+          >
             {doc.title}
           </h2>
         </header>

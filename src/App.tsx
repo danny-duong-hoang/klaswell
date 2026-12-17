@@ -153,8 +153,9 @@ export const App: React.FC = () => {
   const [selectedEntity, setSelectedEntity] = useState<SelectedEntity>(null);
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
 
-  // Zoom factor (1.0 = Fit to pane) & customizable split ratio (%)
-  const [zoomFactor, setZoomFactor] = useState<number>(1);
+  // Independent zoom factor per pane (1.0 = Fit to pane) & customizable split ratio (%)
+  const [leftZoomFactor, setLeftZoomFactor] = useState<number>(1);
+  const [rightZoomFactor, setRightZoomFactor] = useState<number>(1);
   const [splitRatioPercent, setSplitRatioPercent] = useState<number>(50);
   const stagesContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -770,7 +771,8 @@ export const App: React.FC = () => {
           }
           setSelectedEntity(null);
           setEditingTextId(null);
-          setZoomFactor(1);
+          setLeftZoomFactor(1);
+          setRightZoomFactor(1);
         }
         if (liveSession?.role === 'teacher') {
           setHasLocalUnsyncedAssets(true);
@@ -863,13 +865,17 @@ export const App: React.FC = () => {
     const prevRight = safeRightIndex;
     setLeftPageIndex(prevRight);
     setRightPageIndex(prevLeft);
+    setLeftZoomFactor(rightZoomFactor);
+    setRightZoomFactor(leftZoomFactor);
     setFocusedSlot((prev) => (prev === 'left' ? 'right' : 'left'));
   }, [
     isStudentPageLocked,
     pages.length,
     isSplitView,
-    safeLeftIndex,
     safeRightIndex,
+    safeLeftIndex,
+    rightZoomFactor,
+    leftZoomFactor,
     clearSelectionAndFlush,
   ]);
 
@@ -918,7 +924,10 @@ export const App: React.FC = () => {
         }
         setFocusedSlot('left');
       } else {
-        // Keep whichever page the user was focused on
+        // Keep whichever page and zoom the user was focused on
+        if (focusedSlot === 'right') {
+          setLeftZoomFactor(rightZoomFactor);
+        }
         setLeftPageIndex(focusedPageIndex);
         setFocusedSlot('left');
       }
@@ -929,6 +938,8 @@ export const App: React.FC = () => {
     pages.length,
     safeLeftIndex,
     safeRightIndex,
+    focusedSlot,
+    rightZoomFactor,
     focusedPageIndex,
     clearSelectionAndFlush,
   ]);
@@ -1230,30 +1241,44 @@ export const App: React.FC = () => {
     handleExitStudentFullscreen,
   ]);
 
-  const zoomPercent = Math.round(zoomFactor * 100);
+  const isSplitActive = isSplitView && pages.length > 1;
+  const activeZoomSlot: 'left' | 'right' = isSplitActive
+    ? focusedSlot
+    : 'left';
+  const activeZoomFactor =
+    activeZoomSlot === 'right' ? rightZoomFactor : leftZoomFactor;
+  const zoomPercent = Math.round(activeZoomFactor * 100);
+
+  const stepSlotZoom = useCallback(
+    (slot: 'left' | 'right', direction: 1 | -1) => {
+      const setter = slot === 'right' ? setRightZoomFactor : setLeftZoomFactor;
+      setter((prev) => {
+        const next = Math.round((prev + direction * ZOOM_STEP) * 100) / 100;
+        return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, next));
+      });
+    },
+    []
+  );
+
+  const resetSlotZoom = useCallback((slot: 'left' | 'right') => {
+    if (slot === 'right') {
+      setRightZoomFactor(1);
+    } else {
+      setLeftZoomFactor(1);
+    }
+  }, []);
 
   const handleZoomIn = useCallback(() => {
-    setZoomFactor((prev) =>
-      Math.min(MAX_ZOOM, Math.round((prev + ZOOM_STEP) * 100) / 100)
-    );
-  }, []);
+    stepSlotZoom(activeZoomSlot, 1);
+  }, [activeZoomSlot, stepSlotZoom]);
 
   const handleZoomOut = useCallback(() => {
-    setZoomFactor((prev) =>
-      Math.max(MIN_ZOOM, Math.round((prev - ZOOM_STEP) * 100) / 100)
-    );
-  }, []);
+    stepSlotZoom(activeZoomSlot, -1);
+  }, [activeZoomSlot, stepSlotZoom]);
 
-  const handleWheelZoomStep = useCallback((direction: 1 | -1) => {
-    setZoomFactor((prev) => {
-      const next = Math.round((prev + direction * ZOOM_STEP) * 100) / 100;
-      return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, next));
-    });
-  }, []);
-
-  const handleFitScreen = () => {
-    setZoomFactor(1);
-  };
+  const handleFitScreen = useCallback(() => {
+    resetSlotZoom(activeZoomSlot);
+  }, [activeZoomSlot, resetSlotZoom]);
 
   const handleCanvasHoverChange = useCallback((hovered: boolean) => {
     isCanvasHoveredRef.current = hovered;
@@ -1568,6 +1593,7 @@ export const App: React.FC = () => {
   ) => {
     const pid = page.id;
     const isFocused = !isSplitView || focusedSlot === slot;
+    const paneZoomFactor = slot === 'right' ? rightZoomFactor : leftZoomFactor;
 
     const focusThisPane = () => {
       if (isSplitView && focusedSlot !== slot) {
@@ -1596,7 +1622,9 @@ export const App: React.FC = () => {
           onFocusPane={focusThisPane}
           selectedColour={selectedColour}
           activeGlobalTool={effectiveTool}
-          zoomFactor={zoomFactor}
+          zoomFactor={paneZoomFactor}
+          ctrlWheelZoom={settings.ctrlWheelZoom}
+          onWheelZoomStep={(dir) => stepSlotZoom(slot, dir)}
           snapshot={getPageSnapshot(pid)}
           onUpsertAnnotation={(ann) => upsertPageTextAnnotation(pid, ann)}
           onDeleteAnnotation={(annId) => deletePageTextAnnotation(pid, annId)}
@@ -1633,7 +1661,7 @@ export const App: React.FC = () => {
         logicalLineWidth={logicalLineWidth}
         logicalStampSize={logicalStampSize}
         logicalTextSize={logicalTextSize}
-        zoomFactor={zoomFactor}
+        zoomFactor={paneZoomFactor}
         snapshot={getPageSnapshot(pid)}
         selectedEntity={isFocused ? selectedEntity : null}
         editingTextId={isFocused ? editingTextId : null}
@@ -1655,7 +1683,7 @@ export const App: React.FC = () => {
         onDeleteText={(id) => deleteText(pid, id)}
         ctrlWheelZoom={settings.ctrlWheelZoom}
         shiftAxisLock={settings.shiftAxisLock}
-        onWheelZoomStep={handleWheelZoomStep}
+        onWheelZoomStep={(dir) => stepSlotZoom(slot, dir)}
         onCanvasHoverChange={handleCanvasHoverChange}
         isReadOnly={isStageReadOnly}
         isLaserMode={liveSession?.role === 'teacher' && isLaserMode}
@@ -2090,8 +2118,8 @@ export const App: React.FC = () => {
               onRedo={handleRedo}
               onRequestClearAll={() => setShowClearModal(true)}
               zoomPercent={zoomPercent}
-              canZoomIn={zoomFactor < MAX_ZOOM}
-              canZoomOut={zoomFactor > MIN_ZOOM}
+              canZoomIn={activeZoomFactor < MAX_ZOOM}
+              canZoomOut={activeZoomFactor > MIN_ZOOM}
               onZoomIn={handleZoomIn}
               onZoomOut={handleZoomOut}
               onFitScreen={handleFitScreen}
@@ -2221,6 +2249,66 @@ export const App: React.FC = () => {
                         ? `Page ${safeLeftIndex + 1}`
                         : undefined
                     )}
+                    {isSplitActive && rightPage && (
+                      <div
+                        className={`floating-zoom-pill is-pane-pill ${
+                          focusedSlot === 'left' ? 'is-focused-pill' : ''
+                        }`}
+                        data-testid="pane-zoom-left"
+                      >
+                        <button
+                          type="button"
+                          className="floating-zoom-btn"
+                          data-testid="btn-pane-zoom-out-left"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setFocusedSlot('left');
+                            stepSlotZoom('left', -1);
+                          }}
+                          disabled={leftZoomFactor <= MIN_ZOOM}
+                          title="Thu nhỏ cột Trái"
+                          aria-label="Zoom out left column"
+                        >
+                          <ZoomOut size={14} />
+                        </button>
+                        <span
+                          className="floating-zoom-value"
+                          data-testid="pane-zoom-value-left"
+                        >
+                          {Math.round(leftZoomFactor * 100)}%
+                        </span>
+                        <button
+                          type="button"
+                          className="floating-zoom-btn"
+                          data-testid="btn-pane-zoom-in-left"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setFocusedSlot('left');
+                            stepSlotZoom('left', 1);
+                          }}
+                          disabled={leftZoomFactor >= MAX_ZOOM}
+                          title="Phóng to cột Trái"
+                          aria-label="Zoom in left column"
+                        >
+                          <ZoomIn size={14} />
+                        </button>
+                        {leftZoomFactor !== 1 && (
+                          <button
+                            type="button"
+                            className="floating-zoom-fit"
+                            data-testid="btn-pane-zoom-fit-left"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setFocusedSlot('left');
+                              resetSlotZoom('left');
+                            }}
+                            title="Đưa cột Trái về 100%"
+                          >
+                            Fit
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
                 {isSplitView && pages.length > 1 && rightPage && (
@@ -2250,12 +2338,70 @@ export const App: React.FC = () => {
                         'right',
                         `Page ${safeRightIndex + 1}`
                       )}
+                      <div
+                        className={`floating-zoom-pill is-pane-pill ${
+                          focusedSlot === 'right' ? 'is-focused-pill' : ''
+                        }`}
+                        data-testid="pane-zoom-right"
+                      >
+                        <button
+                          type="button"
+                          className="floating-zoom-btn"
+                          data-testid="btn-pane-zoom-out-right"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setFocusedSlot('right');
+                            stepSlotZoom('right', -1);
+                          }}
+                          disabled={rightZoomFactor <= MIN_ZOOM}
+                          title="Thu nhỏ cột Phải"
+                          aria-label="Zoom out right column"
+                        >
+                          <ZoomOut size={14} />
+                        </button>
+                        <span
+                          className="floating-zoom-value"
+                          data-testid="pane-zoom-value-right"
+                        >
+                          {Math.round(rightZoomFactor * 100)}%
+                        </span>
+                        <button
+                          type="button"
+                          className="floating-zoom-btn"
+                          data-testid="btn-pane-zoom-in-right"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setFocusedSlot('right');
+                            stepSlotZoom('right', 1);
+                          }}
+                          disabled={rightZoomFactor >= MAX_ZOOM}
+                          title="Phóng to cột Phải"
+                          aria-label="Zoom in right column"
+                        >
+                          <ZoomIn size={14} />
+                        </button>
+                        {rightZoomFactor !== 1 && (
+                          <button
+                            type="button"
+                            className="floating-zoom-fit"
+                            data-testid="btn-pane-zoom-fit-right"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setFocusedSlot('right');
+                              resetSlotZoom('right');
+                            }}
+                            title="Đưa cột Phải về 100%"
+                          >
+                            Fit
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </>
                 )}
               </div>
 
-              {(zoomFactor !== 1 || hideStudentToolbars) && (
+              {!isSplitActive && (leftZoomFactor !== 1 || hideStudentToolbars) && (
                 <div
                   className="floating-zoom-pill"
                   data-testid="floating-zoom-pill"
@@ -2264,7 +2410,7 @@ export const App: React.FC = () => {
                     type="button"
                     className="floating-zoom-btn"
                     onClick={handleZoomOut}
-                    disabled={zoomFactor <= MIN_ZOOM}
+                    disabled={activeZoomFactor <= MIN_ZOOM}
                     title="Zoom out"
                     aria-label="Zoom out"
                   >
@@ -2275,13 +2421,13 @@ export const App: React.FC = () => {
                     type="button"
                     className="floating-zoom-btn"
                     onClick={handleZoomIn}
-                    disabled={zoomFactor >= MAX_ZOOM}
+                    disabled={activeZoomFactor >= MAX_ZOOM}
                     title="Zoom in"
                     aria-label="Zoom in"
                   >
                     <ZoomIn size={15} />
                   </button>
-                  {zoomFactor !== 1 && (
+                  {activeZoomFactor !== 1 && (
                     <button
                       type="button"
                       className="floating-zoom-fit"
