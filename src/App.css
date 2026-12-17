@@ -808,10 +808,40 @@ textarea {
   color: #ffffff;
 }
 
+.page-step-btn.is-mini {
+  padding: 0 7px;
+  height: 30px;
+  min-width: 28px;
+}
+
+.swap-split-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  width: 30px;
+  border-radius: 8px;
+  border: 1.5px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  cursor: pointer;
+}
+
+.swap-split-btn:hover:not(:disabled) {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+
+.swap-split-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .companion-picker {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   padding-left: 4px;
 }
 
@@ -1303,15 +1333,50 @@ textarea {
   flex: 1;
   min-width: 0;
   min-height: 0;
+  width: 100%;
+  height: 100%;
   display: flex;
   flex-direction: row;
+  align-items: stretch;
 }
 
-.stages-split-container.is-split > .stage-viewport + .stage-viewport {
-  border-left: 3px solid #94a3b8;
+.split-pane-slot {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
-.stages-split-container.is-split > .stage-viewport.is-focused-pane {
+.split-resize-divider {
+  width: 8px;
+  flex: 0 0 8px;
+  cursor: col-resize;
+  background: #cbd5e1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  z-index: 8;
+  transition: background-color 0.15s ease;
+  touch-action: none;
+}
+
+.split-resize-divider:hover,
+.split-resize-divider:active {
+  background: #3b82f6;
+}
+
+.split-resize-grip {
+  width: 2px;
+  height: 36px;
+  border-radius: 999px;
+  background: #ffffff;
+  opacity: 0.9;
+}
+
+.stages-split-container.is-split .stage-viewport.is-focused-pane {
   box-shadow: inset 0 0 0 3px rgba(37, 99, 235, 0.45);
 }
 
@@ -3593,14 +3658,24 @@ textarea {
   display: flex;
   justify-content: center;
   align-items: flex-start;
+  flex: 1 1 0%;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
   overflow: auto;
   padding: 18px 20px 36px;
+  box-sizing: border-box;
 }
 
 .reading-paper-card {
   position: relative;
   width: min(820px, 100%);
-  min-height: 520px;
+  max-width: 100%;
+  min-height: 480px;
+  margin: 0 auto;
+  box-sizing: border-box;
+  flex-shrink: 0;
   background: #ffffff;
   border: 1.5px solid #e2e8f0;
   border-radius: 18px;

@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  ArrowLeftRight,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -14,6 +15,7 @@ import type { EnginePresetId, WorksheetPage } from '../types';
 interface PageNavigationBarProps {
   pages: WorksheetPage[];
   activePageIndex: number;
+  focusedPageIndex?: number;
   companionPageIndex: number;
   isSplitView: boolean;
   isTeacherModeOpen: boolean;
@@ -22,6 +24,7 @@ interface PageNavigationBarProps {
   pageHasWork: (pageId: string) => boolean;
   onSelectActivePage: (index: number) => void;
   onSelectCompanionPage: (index: number) => void;
+  onSwapSplitPages?: () => void;
   onToggleSplitView: () => void;
   onChangePageEngine: (pageId: string, preset: EnginePresetId) => void;
   onApplyEngineToAllPages: (preset: EnginePresetId) => void;
@@ -31,6 +34,7 @@ interface PageNavigationBarProps {
 export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
   pages,
   activePageIndex,
+  focusedPageIndex,
   companionPageIndex,
   isSplitView,
   isTeacherModeOpen,
@@ -39,6 +43,7 @@ export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
   pageHasWork,
   onSelectActivePage,
   onSelectCompanionPage,
+  onSwapSplitPages,
   onToggleSplitView,
   onChangePageEngine,
   onApplyEngineToAllPages,
@@ -46,6 +51,9 @@ export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
 }) => {
   const activePage = pages[activePageIndex];
   if (!activePage) return null;
+
+  const targetTeacherIndex = focusedPageIndex ?? activePageIndex;
+  const targetTeacherPage = pages[targetTeacherIndex] ?? activePage;
 
   const showTeacherControls = isTeacherModeOpen && !isStudentFullscreen;
 
@@ -56,7 +64,7 @@ export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
 
   const companionPage = pages[companionPageIndex];
   const activeEngineLabel =
-    ENGINE_PRESETS[activePage.enginePreset]?.teacherLabel ??
+    ENGINE_PRESETS[targetTeacherPage.enginePreset]?.teacherLabel ??
     ENGINE_PRESETS.all.teacherLabel;
 
   return (
@@ -64,6 +72,9 @@ export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
       {/* Multi-page navigation & Split-View controls */}
       {pages.length > 1 ? (
         <div className="page-nav-left">
+          {isSplitView && (
+            <span className="companion-label">Left:</span>
+          )}
           <button
             type="button"
             className="page-step-btn"
@@ -141,7 +152,18 @@ export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
 
           {isSplitView && companionPage && (
             <div className="companion-picker">
-              <span className="companion-label">Right page:</span>
+              <span className="companion-label">Right:</span>
+              <button
+                type="button"
+                className="page-step-btn is-mini"
+                data-testid="btn-companion-prev-page"
+                disabled={isPageLocked || companionPageIndex <= 0}
+                onClick={() => onSelectCompanionPage(companionPageIndex - 1)}
+                title="Previous right page"
+                aria-label="Previous right page"
+              >
+                <ChevronLeft size={14} />
+              </button>
               <div
                 className={`select-pill compact ${isPageLocked ? 'is-disabled' : ''}`}
                 data-testid="companion-page-select-pill"
@@ -179,6 +201,30 @@ export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
                   ))}
                 </select>
               </div>
+              <button
+                type="button"
+                className="page-step-btn is-mini"
+                data-testid="btn-companion-next-page"
+                disabled={isPageLocked || companionPageIndex >= pages.length - 1}
+                onClick={() => onSelectCompanionPage(companionPageIndex + 1)}
+                title="Next right page"
+                aria-label="Next right page"
+              >
+                <ChevronRight size={14} />
+              </button>
+              {onSwapSplitPages && (
+                <button
+                  type="button"
+                  className="swap-split-btn"
+                  data-testid="btn-swap-split-pages"
+                  disabled={isPageLocked}
+                  onClick={onSwapSplitPages}
+                  title="Đổi vị trí trang bên trái và bên phải"
+                  aria-label="Swap left and right pages"
+                >
+                  <ArrowLeftRight size={14} />
+                </button>
+              )}
             </div>
           )}
 
@@ -201,10 +247,10 @@ export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
           className="page-teacher-controls"
           data-testid="page-engine-controls"
         >
-          {activePage.pageKind !== 'text' ? (
+          {targetTeacherPage.pageKind !== 'text' ? (
             <>
               <span className="engine-select-label">
-                Engine trang {activePageIndex + 1}:
+                Engine trang {targetTeacherIndex + 1}:
               </span>
               <div className="select-pill engine-pill">
                 <span className="select-pill-text engine-pill-text">
@@ -215,14 +261,14 @@ export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
                   id="active-page-engine"
                   className="select-pill-native"
                   data-testid="page-engine-select"
-                  value={activePage.enginePreset}
+                  value={targetTeacherPage.enginePreset}
                   onChange={(e) =>
                     onChangePageEngine(
-                      activePage.id,
+                      targetTeacherPage.id,
                       e.target.value as EnginePresetId
                     )
                   }
-                  aria-label={`Engine trang ${activePageIndex + 1}`}
+                  aria-label={`Engine trang ${targetTeacherIndex + 1}`}
                 >
                   {ENGINE_PRESET_LIST.map((preset) => (
                     <option key={preset.id} value={preset.id}>

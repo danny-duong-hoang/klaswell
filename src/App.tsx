@@ -153,8 +153,10 @@ export const App: React.FC = () => {
   const [selectedEntity, setSelectedEntity] = useState<SelectedEntity>(null);
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
 
-  // Zoom factor (1.0 = Fit to pane)
+  // Zoom factor (1.0 = Fit to pane) & customizable split ratio (%)
   const [zoomFactor, setZoomFactor] = useState<number>(1);
+  const [splitRatioPercent, setSplitRatioPercent] = useState<number>(50);
+  const stagesContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Modals & export state
   const [showClearModal, setShowClearModal] = useState<boolean>(false);
@@ -837,13 +839,8 @@ export const App: React.FC = () => {
       setShowAllToolsOverride(false);
       setLeftPageIndex(clamped);
       setFocusedSlot('left');
-      if (isSplitView && pages.length > 1) {
-        const nextRight =
-          clamped + 1 < pages.length ? clamped + 1 : Math.max(0, clamped - 1);
-        setRightPageIndex(nextRight);
-      }
     },
-    [isStudentPageLocked, pages.length, isSplitView, clearSelectionAndFlush]
+    [isStudentPageLocked, pages.length, clearSelectionAndFlush]
   );
 
   const handleSelectCompanionPage = useCallback(
@@ -852,8 +849,58 @@ export const App: React.FC = () => {
       const clamped = Math.max(0, Math.min(pages.length - 1, nextRightIndex));
       clearSelectionAndFlush();
       setRightPageIndex(clamped);
+      if (isSplitView) {
+        setFocusedSlot('right');
+      }
     },
-    [isStudentPageLocked, pages.length, clearSelectionAndFlush]
+    [isStudentPageLocked, pages.length, isSplitView, clearSelectionAndFlush]
+  );
+
+  const handleSwapSplitPages = useCallback(() => {
+    if (isStudentPageLocked || pages.length <= 1 || !isSplitView) return;
+    clearSelectionAndFlush();
+    const prevLeft = safeLeftIndex;
+    const prevRight = safeRightIndex;
+    setLeftPageIndex(prevRight);
+    setRightPageIndex(prevLeft);
+    setFocusedSlot((prev) => (prev === 'left' ? 'right' : 'left'));
+  }, [
+    isStudentPageLocked,
+    pages.length,
+    isSplitView,
+    safeLeftIndex,
+    safeRightIndex,
+    clearSelectionAndFlush,
+  ]);
+
+  const handleStartSplitResize = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      const containerEl = stagesContainerRef.current;
+      if (!containerEl) return;
+
+      const updateFromClientX = (clientX: number) => {
+        const rect = containerEl.getBoundingClientRect();
+        if (rect.width <= 0) return;
+        const pct = ((clientX - rect.left) / rect.width) * 100;
+        const clamped = Math.max(25, Math.min(75, Math.round(pct * 10) / 10));
+        setSplitRatioPercent(clamped);
+      };
+
+      const onPointerMove = (ev: PointerEvent) => {
+        updateFromClientX(ev.clientX);
+      };
+      const onPointerUp = () => {
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('pointerup', onPointerUp);
+        window.removeEventListener('pointercancel', onPointerUp);
+      };
+
+      window.addEventListener('pointermove', onPointerMove);
+      window.addEventListener('pointerup', onPointerUp);
+      window.addEventListener('pointercancel', onPointerUp);
+    },
+    []
   );
 
   const handleToggleSplitView = useCallback(() => {
@@ -862,14 +909,16 @@ export const App: React.FC = () => {
     setIsSplitView((prev) => {
       const next = !prev;
       if (next) {
-        const paired =
-          safeLeftIndex + 1 < pages.length
-            ? safeLeftIndex + 1
-            : Math.max(0, safeLeftIndex - 1);
-        setRightPageIndex(paired);
+        if (safeRightIndex === safeLeftIndex) {
+          const paired =
+            safeLeftIndex + 1 < pages.length
+              ? safeLeftIndex + 1
+              : Math.max(0, safeLeftIndex - 1);
+          setRightPageIndex(paired);
+        }
         setFocusedSlot('left');
       } else {
-        // Keep whichever page the student was focused on
+        // Keep whichever page the user was focused on
         setLeftPageIndex(focusedPageIndex);
         setFocusedSlot('left');
       }
@@ -879,6 +928,7 @@ export const App: React.FC = () => {
     isStudentPageLocked,
     pages.length,
     safeLeftIndex,
+    safeRightIndex,
     focusedPageIndex,
     clearSelectionAndFlush,
   ]);
@@ -1997,7 +2047,8 @@ export const App: React.FC = () => {
 
           <PageNavigationBar
             pages={pages}
-            activePageIndex={focusedPageIndex}
+            activePageIndex={isSplitView ? safeLeftIndex : focusedPageIndex}
+            focusedPageIndex={focusedPageIndex}
             companionPageIndex={safeRightIndex}
             isSplitView={isSplitView}
             isTeacherModeOpen={isTeacherDrawerOpen}
@@ -2006,6 +2057,7 @@ export const App: React.FC = () => {
             pageHasWork={pageHasWork}
             onSelectActivePage={handleSelectActivePage}
             onSelectCompanionPage={handleSelectCompanionPage}
+            onSwapSplitPages={handleSwapSplitPages}
             onToggleSplitView={handleToggleSplitView}
             onChangePageEngine={handleChangePageEngine}
             onApplyEngineToAllPages={handleApplyEngineToAllPages}
@@ -2143,27 +2195,64 @@ export const App: React.FC = () => {
 
             <div className="stages-area-wrap">
               <div
+                ref={stagesContainerRef}
                 className={`stages-split-container ${
                   isSplitView && pages.length > 1 ? 'is-split' : 'is-single'
                 }`}
                 data-testid="stages-container"
               >
-                {leftPage &&
-                  renderStagePane(
-                    leftPage,
-                    'left',
-                    isSplitView && pages.length > 1
-                      ? `Page ${safeLeftIndex + 1}`
-                      : undefined
-                  )}
-                {isSplitView &&
-                  pages.length > 1 &&
-                  rightPage &&
-                  renderStagePane(
-                    rightPage,
-                    'right',
-                    `Page ${safeRightIndex + 1}`
-                  )}
+                {leftPage && (
+                  <div
+                    className="split-pane-slot"
+                    data-testid="split-pane-left"
+                    style={
+                      isSplitView && pages.length > 1 && rightPage
+                        ? {
+                            width: `calc(${splitRatioPercent}% - 4px)`,
+                            flex: '0 0 auto',
+                          }
+                        : { flex: '1 1 auto', width: '100%' }
+                    }
+                  >
+                    {renderStagePane(
+                      leftPage,
+                      'left',
+                      isSplitView && pages.length > 1
+                        ? `Page ${safeLeftIndex + 1}`
+                        : undefined
+                    )}
+                  </div>
+                )}
+                {isSplitView && pages.length > 1 && rightPage && (
+                  <>
+                    <div
+                      className="split-resize-divider"
+                      data-testid="split-resize-divider"
+                      role="separator"
+                      aria-orientation="vertical"
+                      aria-label="Kéo để chỉnh độ rộng hai cột (nháy đúp để chia đều 50/50)"
+                      title="Kéo sang trái/phải để chỉnh độ rộng 2 cột (Nháy đúp để về 50/50)"
+                      onPointerDown={handleStartSplitResize}
+                      onDoubleClick={() => setSplitRatioPercent(50)}
+                    >
+                      <span className="split-resize-grip" />
+                    </div>
+                    <div
+                      className="split-pane-slot"
+                      data-testid="split-pane-right"
+                      style={{
+                        width: `calc(${100 - splitRatioPercent}% - 4px)`,
+                        flex: '0 0 auto',
+                      }}
+                    >
+                      {renderStagePane(
+                        rightPage,
+                        'right',
+                        `Page ${safeRightIndex + 1}`
+                      )}
+                    </div>
+                  </>
+                )}
               </div>
 
               {(zoomFactor !== 1 || hideStudentToolbars) && (

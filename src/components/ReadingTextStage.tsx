@@ -596,7 +596,7 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
 
   return (
     <div
-      className={`worksheet-viewport reading-stage-viewport ${
+      className={`stage-viewport reading-stage-viewport ${
         isFocusedPane ? 'is-focused-pane' : 'is-unfocused-pane'
       }`}
       data-testid="reading-text-stage"
