@@ -116,6 +116,10 @@ function loadSavedSettings(): AppSettings {
         typeof parsed.shiftAxisLock === 'boolean'
           ? parsed.shiftAxisLock
           : DEFAULT_APP_SETTINGS.shiftAxisLock,
+      silentStudentInspection:
+        typeof parsed.silentStudentInspection === 'boolean'
+          ? parsed.silentStudentInspection
+          : DEFAULT_APP_SETTINGS.silentStudentInspection,
     };
   } catch {
     return { ...DEFAULT_APP_SETTINGS };
@@ -758,6 +762,14 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (!liveSession || liveConnectionStatus !== 'connected') return;
     if (liveSession.role === 'teacher') {
+      const isInspectingStudentPrivately =
+        settings.silentStudentInspection &&
+        teacherViewedBoardKey !== 'teacher' &&
+        teacherViewedBoardKey !== 'shared' &&
+        liveControls.spotlightBoardKey !== teacherViewedBoardKey;
+      if (isInspectingStudentPrivately) {
+        return;
+      }
       if (
         liveControls.activeLeftIndex !== safeLeftIndex ||
         liveControls.activeRightIndex !== safeRightIndex ||
@@ -775,6 +787,9 @@ export const App: React.FC = () => {
   }, [
     liveSession,
     liveConnectionStatus,
+    settings.silentStudentInspection,
+    teacherViewedBoardKey,
+    liveControls.spotlightBoardKey,
     safeLeftIndex,
     safeRightIndex,
     isSplitView,
@@ -2069,7 +2084,30 @@ export const App: React.FC = () => {
           hasLocalUnsyncedAssets={hasLocalUnsyncedAssets}
           isSyncingAssets={isSyncingAssets}
           hasAudio={Boolean(audio)}
-          onSelectBoardKey={(nextKey) => setTeacherViewedBoardKey(nextKey)}
+          silentStudentInspection={settings.silentStudentInspection}
+          onSelectBoardKey={(nextKey) => {
+            const wasInspectingPrivately =
+              teacherViewedBoardKey !== 'teacher' &&
+              teacherViewedBoardKey !== 'shared' &&
+              liveControls.spotlightBoardKey !== teacherViewedBoardKey;
+            const goingToClassBoard =
+              nextKey === 'teacher' || nextKey === 'shared';
+            if (
+              settings.silentStudentInspection &&
+              wasInspectingPrivately &&
+              goingToClassBoard &&
+              pages.length > 0
+            ) {
+              setLeftPageIndex(
+                Math.max(0, Math.min(pages.length - 1, liveControls.activeLeftIndex))
+              );
+              setRightPageIndex(
+                Math.max(0, Math.min(pages.length - 1, liveControls.activeRightIndex))
+              );
+              setIsSplitView(liveControls.isSplitView && pages.length > 1);
+            }
+            setTeacherViewedBoardKey(nextKey);
+          }}
           onToggleCollaborationMode={() => {
             const nextMode: CollaborationMode =
               liveControls.collaborationMode === 'shared'

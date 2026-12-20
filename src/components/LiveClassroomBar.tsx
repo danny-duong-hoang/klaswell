@@ -34,6 +34,7 @@ interface LiveClassroomBarProps {
   hasLocalUnsyncedAssets: boolean;
   isSyncingAssets: boolean;
   hasAudio: boolean;
+  silentStudentInspection?: boolean;
   onSelectBoardKey: (boardKey: string) => void;
   onToggleCollaborationMode: () => void;
   onToggleLockDrawing: () => void;
@@ -63,6 +64,7 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
   hasLocalUnsyncedAssets,
   isSyncingAssets,
   hasAudio,
+  silentStudentInspection = true,
   onSelectBoardKey,
   onToggleCollaborationMode,
   onToggleLockDrawing,
@@ -361,6 +363,20 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
           <span className="live-roster-label">
             Học sinh ({onlineStudents.length}/{students.length} online):
           </span>
+
+          {silentStudentInspection &&
+            activeBoardKey !== 'teacher' &&
+            activeBoardKey !== 'shared' &&
+            controls.spotlightBoardKey !== activeBoardKey && (
+              <span
+                className="silent-inspection-pill"
+                data-testid="silent-inspection-badge"
+                title="Bạn có thể tự do lật trang và chấm bài cho học sinh này mà không làm nhảy trang bên màn hình của học sinh"
+              >
+                <Eye size={12} />
+                <span>Chấm tự do (không kéo trang HS)</span>
+              </span>
+            )}
 
           <div className="live-roster-chips">
             <button

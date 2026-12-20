@@ -4733,3 +4733,17 @@ textarea {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.silent-inspection-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #ecfeff;
+  border: 1px solid #a5f3fc;
+  color: #0e7490;
+  font-size: 0.74rem;
+  font-weight: 700;
+  white-space: nowrap;
+}

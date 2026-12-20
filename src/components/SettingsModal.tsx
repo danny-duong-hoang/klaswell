@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Columns2,
+  Eye,
   Hand,
   Minimize2,
   Mouse,
@@ -228,6 +229,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               data-testid="setting-shift-axis-lock"
               checked={settings.shiftAxisLock}
               onChange={() => toggle('shiftAxisLock')}
+            />
+          </label>
+        </div>
+
+        <div className="settings-section">
+          <h3 className="settings-section-title">Lớp học Live &amp; Chấm bài học sinh</h3>
+
+          <label className="setting-row" htmlFor="toggle-silent-student-inspection">
+            <div className="setting-icon-box indigo">
+              <Eye size={20} />
+            </div>
+            <div className="setting-info">
+              <span className="setting-label">
+                Xem &amp; chấm bài học sinh tự do (không kéo trang học sinh)
+              </span>
+              <span className="setting-desc">
+                Khi giáo viên bấm vào tab của từng học sinh để lật trang chấm bài hoặc ghi chú, màn hình học sinh không bị nhảy trang theo (vẫn đồng bộ đầy đủ nét vẽ, Tick, Text, Ghim Note). Chỉ đồng bộ trang khi giáo viên ở <strong>Bảng giáo viên</strong> hoặc bật <strong>Chiếu lớp</strong>.
+              </span>
+            </div>
+            <input
+              id="toggle-silent-student-inspection"
+              type="checkbox"
+              className="setting-switch"
+              data-testid="setting-silent-student-inspection"
+              checked={settings.silentStudentInspection}
+              onChange={() => toggle('silentStudentInspection')}
             />
           </label>
         </div>

@@ -306,4 +306,6 @@ export interface AppSettings {
   spacebarPan: boolean;
   /** Hold Shift to lock Line, Highlight, and Colour movement strictly horizontally or vertically */
   shiftAxisLock: boolean;
+  /** Let teacher browse & grade student tabs freely across pages without pulling students' pages */
+  silentStudentInspection: boolean;
 }

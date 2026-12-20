@@ -16,6 +16,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   ctrlWheelZoom: true,
   spacebarPan: true,
   shiftAxisLock: true,
+  silentStudentInspection: true,
 };
 
 export const WORKSHEET_FONT_FAMILY = "'Segoe UI', 'Trebuchet MS', Arial, sans-serif";
