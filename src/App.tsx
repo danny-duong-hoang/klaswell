@@ -217,6 +217,10 @@ export const App: React.FC = () => {
   const boardSyncTimersRef = useRef<Record<string, number>>({});
   const prevActiveBoardKeyRef = useRef<string>('local');
   const prevIsReadOnlyRef = useRef<boolean>(false);
+  const connectedRoomCodeRef = useRef<string | null>(null);
+  const editingTextIdRef = useRef<string | null>(editingTextId);
+  editingTextIdRef.current = editingTextId;
+  const historyBoardKeyRef = useRef<string>('local');
   const pendingCreateRoomSnapshotsRef = useRef<Record<string, WorkSnapshot> | null>(
     null
   );
@@ -403,6 +407,11 @@ export const App: React.FC = () => {
       const pendingPreRoom = pendingCreateRoomSnapshotsRef.current;
       pendingCreateRoomSnapshotsRef.current = null;
 
+      const isSameRoomReconnect =
+        connectedRoomCodeRef.current === initialRoom.code &&
+        historyBoardKeyRef.current === initialBoardKey;
+      connectedRoomCodeRef.current = initialRoom.code;
+
       if (
         selfRole === 'teacher' &&
         pendingPreRoom &&
@@ -411,6 +420,30 @@ export const App: React.FC = () => {
         lastSyncedJsonRef.current = {};
         prevActiveBoardKeyRef.current = initialBoardKey;
         replaceAllPageSnapshots(pendingPreRoom, initialBoardKey);
+      } else if (isSameRoomReconnect) {
+        // Reconnecting to the exact same room & board: merge remote snapshots without losing active typing or dirty local work
+        const pageIds = new Set<string>([
+          ...Object.keys(rawInitialSnapshots),
+          ...pages.map((p) => p.id),
+        ]);
+        for (const pid of pageIds) {
+          const remoteSnap = normalizeWorkSnapshot(rawInitialSnapshots[pid]);
+          const syncKey = `${initialBoardKey}:${pid}`;
+          const prevSyncedJson = lastSyncedJsonRef.current[syncKey];
+          const prevSyncedSnap = prevSyncedJson
+            ? (JSON.parse(prevSyncedJson) as WorkSnapshot)
+            : null;
+          const localSnap = normalizeWorkSnapshot(getPageSnapshot(pid));
+          const hasDirtyLocal =
+            JSON.stringify(localSnap) !== (prevSyncedJson ?? '') &&
+            snapshotHasWork(localSnap);
+          lastSyncedJsonRef.current[syncKey] = JSON.stringify(remoteSnap);
+          applyRemotePageSnapshot(pid, remoteSnap, {
+            activeTextId: editingTextIdRef.current,
+            hasPendingLocalSync: hasDirtyLocal,
+            lastSyncedSnapshot: prevSyncedSnap,
+          });
+        }
       } else {
         const nextSyncedMap: Record<string, string> = {};
         for (const [pid, snap] of Object.entries(rawInitialSnapshots)) {
@@ -445,12 +478,28 @@ export const App: React.FC = () => {
       if (boardKey !== activeBoardKeyRef.current) return;
       const normalized = normalizeWorkSnapshot(snapshot);
       const syncKey = `${boardKey}:${pageId}`;
+      const hasPendingTimer = boardSyncTimersRef.current[syncKey] !== undefined;
+      const prevSyncedJson = lastSyncedJsonRef.current[syncKey];
+      let prevSyncedSnap: WorkSnapshot | null = null;
+      if (prevSyncedJson) {
+        try {
+          prevSyncedSnap = JSON.parse(prevSyncedJson) as WorkSnapshot;
+        } catch {
+          prevSyncedSnap = null;
+        }
+      }
+
       lastSyncedJsonRef.current[syncKey] = JSON.stringify(normalized);
-      if (boardSyncTimersRef.current[syncKey] !== undefined) {
+      if (hasPendingTimer) {
         window.clearTimeout(boardSyncTimersRef.current[syncKey]);
         delete boardSyncTimersRef.current[syncKey];
       }
-      applyRemotePageSnapshot(pageId, normalized);
+
+      applyRemotePageSnapshot(pageId, normalized, {
+        activeTextId: editingTextIdRef.current,
+        hasPendingLocalSync: hasPendingTimer,
+        lastSyncedSnapshot: prevSyncedSnap,
+      });
     },
     onSpotlightBoardsLoaded: (boardKey, spotlightPages) => {
       if (activeBoardKeyRef.current !== boardKey) return;
@@ -490,6 +539,7 @@ export const App: React.FC = () => {
       window.setTimeout(() => setLiveNotice(null), 2600);
     },
     onRoomClosed: () => {
+      connectedRoomCodeRef.current = null;
       setIsLaserMode(false);
       setTeacherLocalLaser({ active: false, pageId: null, x: 0, y: 0 });
       setHasLocalUnsyncedAssets(false);
@@ -620,6 +670,7 @@ export const App: React.FC = () => {
           : liveSession.participantId;
 
   activeBoardKeyRef.current = activeBoardKey;
+  historyBoardKeyRef.current = historyBoardKey;
 
   const isStageReadOnly = Boolean(
     liveSession &&
@@ -1157,6 +1208,11 @@ export const App: React.FC = () => {
             ...prev,
             color: colour.textHex,
           }));
+          window.requestAnimationFrame(() => {
+            document
+              .querySelector<HTMLTextAreaElement>('[data-testid="active-text-input"]')
+              ?.focus({ preventScroll: true });
+          });
         } else {
           commitTextChange(pid, selectedEntity.id, (prev) => ({
             ...prev,
@@ -1210,6 +1266,11 @@ export const App: React.FC = () => {
             ...prev,
             fontSize: nextNaturalSize,
           }));
+          window.requestAnimationFrame(() => {
+            document
+              .querySelector<HTMLTextAreaElement>('[data-testid="active-text-input"]')
+              ?.focus({ preventScroll: true });
+          });
         } else {
           commitTextChange(focusedPage.id, selectedEntity.id, (prev) => ({
             ...prev,
@@ -1306,9 +1367,10 @@ export const App: React.FC = () => {
         e.preventDefault();
         handleRedo();
       } else if (
-        (e.key === 'Delete' || e.key === 'Backspace') &&
         selectedEntity &&
-        !editingTextId
+        !editingTextId &&
+        (e.key === 'Delete' ||
+          (e.key === 'Backspace' && selectedEntity.kind !== 'text'))
       ) {
         e.preventDefault();
         if (selectedEntity.kind === 'text') {
@@ -1657,6 +1719,7 @@ export const App: React.FC = () => {
   }, [liveSession, pages, audio, liveRoom?.audio]);
 
   const handleLeaveLiveRoom = useCallback(() => {
+    connectedRoomCodeRef.current = null;
     setIsLaserMode(false);
     setTeacherLocalLaser({ active: false, pageId: null, x: 0, y: 0 });
     setHasLocalUnsyncedAssets(false);

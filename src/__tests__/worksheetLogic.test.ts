@@ -11,6 +11,10 @@ import {
   constrainPointToAxis,
   getTickPoints,
 } from '../utils/canvasRender';
+import {
+  EMPTY_WORK_SNAPSHOT,
+  mergeRemoteSnapshotProtectingLocal,
+} from '../hooks/useWorkHistory';
 
 describe('Listen, Colour & Write core logic', () => {
   it('defines expected default settings for layout and canvas shortcuts', () => {
@@ -124,5 +128,89 @@ describe('Listen, Colour & Write core logic', () => {
     const lowRes = toNaturalSize(20, 900, 1200);
     const highRes = toNaturalSize(20, 1800, 2400);
     expect(highRes).toBeCloseTo(lowRes * 2, 1);
+  });
+
+  it('preserves actively edited text and uncommitted local work when delayed remote snapshots arrive', () => {
+    const localSnapshot = {
+      ...EMPTY_WORK_SNAPSHOT,
+      texts: [
+        {
+          id: 'text-active',
+          x: 100,
+          y: 200,
+          text: 'The quick brown fox',
+          fontSize: 24,
+          color: '#1d4ed8',
+        },
+        {
+          id: 'text-just-finished',
+          x: 100,
+          y: 260,
+          text: 'Second line',
+          fontSize: 24,
+          color: '#1d4ed8',
+        },
+      ],
+    };
+
+    // Delayed remote snapshot arrives from peer who drew a line but hasn't received local texts yet
+    const staleRemoteSnapshot = {
+      ...EMPTY_WORK_SNAPSHOT,
+      lines: [
+        {
+          id: 'line-remote',
+          x1: 10,
+          y1: 10,
+          x2: 200,
+          y2: 200,
+          color: '#dc2626',
+          strokeWidth: 4,
+        },
+      ],
+      texts: [
+        {
+          id: 'text-active',
+          x: 100,
+          y: 200,
+          text: 'The qui', // Older server text before recent keystrokes!
+          fontSize: 24,
+          color: '#1d4ed8',
+        },
+      ],
+    };
+
+    const merged = mergeRemoteSnapshotProtectingLocal(
+      localSnapshot,
+      staleRemoteSnapshot,
+      {
+        activeTextId: 'text-active',
+        hasPendingLocalSync: true,
+        lastSyncedSnapshot: {
+          ...EMPTY_WORK_SNAPSHOT,
+          texts: [
+            {
+              id: 'text-active',
+              x: 100,
+              y: 200,
+              text: 'The qui',
+              fontSize: 24,
+              color: '#1d4ed8',
+            },
+          ],
+        },
+      }
+    );
+
+    // Remote line is merged in cleanly
+    expect(merged.lines).toHaveLength(1);
+    expect(merged.lines[0].id).toBe('line-remote');
+    // Actively edited text keeps full local characters rather than rewinding
+    expect(merged.texts.find((t) => t.id === 'text-active')?.text).toBe(
+      'The quick brown fox'
+    );
+    // Un-uploaded newly created text is not wiped out
+    expect(merged.texts.find((t) => t.id === 'text-just-finished')?.text).toBe(
+      'Second line'
+    );
   });
 });

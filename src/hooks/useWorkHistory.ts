@@ -26,6 +26,135 @@ export const EMPTY_WORK_SNAPSHOT: WorkSnapshot = {
   questionAnswers: {},
 };
 
+export interface RemoteMergeOptions {
+  /** TextItem id currently open for typing in a textarea locally */
+  activeTextId?: string | null;
+  /** True when local user has un-uploaded edits in flight (debounce timer active) */
+  hasPendingLocalSync?: boolean;
+  /** Snapshot that was last known to be synced with server before incoming remote update */
+  lastSyncedSnapshot?: WorkSnapshot | null;
+}
+
+function mergeByIdPreservingUnseenLocal<T extends { id: string }>(
+  remoteItems: T[],
+  localItems: T[],
+  lastSyncedItems?: T[],
+  forceKeepId?: string | null
+): T[] {
+  const remoteIds = new Set(remoteItems.map((i) => i.id));
+  const syncedIds = new Set((lastSyncedItems ?? []).map((i) => i.id));
+  const result = remoteItems.map((item) => {
+    if (forceKeepId && item.id === forceKeepId) {
+      return localItems.find((l) => l.id === forceKeepId) ?? item;
+    }
+    return item;
+  });
+
+  for (const localItem of localItems) {
+    if (remoteIds.has(localItem.id)) continue;
+    // Keep if it's currently being edited, OR if it was created locally and hasn't synced yet
+    if (
+      (forceKeepId && localItem.id === forceKeepId) ||
+      !syncedIds.has(localItem.id)
+    ) {
+      result.push(localItem);
+    }
+  }
+  return result;
+}
+
+/**
+ * Merges an incoming server/peer WorkSnapshot with the current local WorkSnapshot
+ * without wiping an actively-edited TextItem or uncommitted local additions made
+ * during network/server latency.
+ */
+export function mergeRemoteSnapshotProtectingLocal(
+  localPresent: WorkSnapshot,
+  remoteSnapshot: WorkSnapshot,
+  options?: RemoteMergeOptions
+): WorkSnapshot {
+  const local = normalizeWorkSnapshot(localPresent);
+  const remote = normalizeWorkSnapshot(remoteSnapshot);
+  const activeTextId = options?.activeTextId ?? null;
+  const hasPendingLocalSync = Boolean(options?.hasPendingLocalSync);
+
+  if (!activeTextId && !hasPendingLocalSync) {
+    return remote;
+  }
+
+  const lastSynced = options?.lastSyncedSnapshot
+    ? normalizeWorkSnapshot(options.lastSyncedSnapshot)
+    : null;
+
+  const mergedTexts = hasPendingLocalSync
+    ? mergeByIdPreservingUnseenLocal(
+        remote.texts,
+        local.texts,
+        lastSynced?.texts,
+        activeTextId
+      )
+    : (() => {
+        if (!activeTextId) return remote.texts;
+        const localActive = local.texts.find((t) => t.id === activeTextId);
+        if (!localActive) return remote.texts;
+        const existsInRemote = remote.texts.some((t) => t.id === activeTextId);
+        if (existsInRemote) {
+          return remote.texts.map((t) =>
+            t.id === activeTextId ? localActive : t
+          );
+        }
+        return [...remote.texts, localActive];
+      })();
+
+  if (!hasPendingLocalSync) {
+    return {
+      ...remote,
+      texts: mergedTexts,
+    };
+  }
+
+  const mergedAnswers: Record<string, string> = {
+    ...(remote.questionAnswers ?? {}),
+  };
+  for (const [qId, localVal] of Object.entries(local.questionAnswers ?? {})) {
+    const syncedVal = lastSynced?.questionAnswers?.[qId] ?? '';
+    const remoteVal = remote.questionAnswers?.[qId] ?? '';
+    if (localVal !== syncedVal && remoteVal === syncedVal) {
+      mergedAnswers[qId] = localVal;
+    }
+  }
+
+  return {
+    strokes: mergeByIdPreservingUnseenLocal(
+      remote.strokes,
+      local.strokes,
+      lastSynced?.strokes
+    ),
+    lines: mergeByIdPreservingUnseenLocal(
+      remote.lines,
+      local.lines,
+      lastSynced?.lines
+    ),
+    stamps: mergeByIdPreservingUnseenLocal(
+      remote.stamps,
+      local.stamps,
+      lastSynced?.stamps
+    ),
+    texts: mergedTexts,
+    textAnnotations: mergeByIdPreservingUnseenLocal(
+      remote.textAnnotations ?? [],
+      local.textAnnotations ?? [],
+      lastSynced?.textAnnotations
+    ),
+    pinNotes: mergeByIdPreservingUnseenLocal(
+      remote.pinNotes ?? [],
+      local.pinNotes ?? [],
+      lastSynced?.pinNotes
+    ),
+    questionAnswers: mergedAnswers,
+  };
+}
+
 export function normalizeWorkSnapshot(
   raw?: Partial<WorkSnapshot> | null
 ): WorkSnapshot {
@@ -566,13 +695,22 @@ export function useWorkHistory() {
   );
 
   const applyRemotePageSnapshot = useCallback(
-    (pageId: string, snapshot: WorkSnapshot) => {
-      const normalized = normalizeWorkSnapshot(snapshot);
+    (pageId: string, snapshot: WorkSnapshot, options?: RemoteMergeOptions) => {
       updatePageEntry(pageId, (prev) => {
-        if (snapshotsEqual(prev.present, normalized)) return prev;
+        const merged = mergeRemoteSnapshotProtectingLocal(
+          prev.present,
+          snapshot,
+          {
+            ...options,
+            hasPendingLocalSync:
+              Boolean(options?.hasPendingLocalSync) ||
+              Boolean(gestureBasesRef.current[pageId]),
+          }
+        );
+        if (snapshotsEqual(prev.present, merged)) return prev;
         return {
           ...prev,
-          present: normalized,
+          present: merged,
         };
       });
     },

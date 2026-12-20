@@ -243,6 +243,9 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
   const displayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const committedCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const isComposingRef = useRef<boolean>(false);
+  const lastInitializedEditIdRef = useRef<string | null>(null);
+  const [editingDraftText, setEditingDraftText] = useState<string>('');
 
   // Self-measured pane viewport dimensions (works in both single-page & Split-View!)
   const [paneSize, setPaneSize] = useState<{ width: number; height: number }>({
@@ -560,7 +563,21 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
     };
   }, [shiftAxisLock, activeTool]);
 
-  // Focus textarea when entering text editing mode on this pane
+  // Initialize local IME-safe text buffer & focus textarea cleanly when entering edit mode
+  useLayoutEffect(() => {
+    if (!isFocusedPane || !editingTextId) {
+      lastInitializedEditIdRef.current = null;
+      isComposingRef.current = false;
+      return;
+    }
+    if (lastInitializedEditIdRef.current !== editingTextId) {
+      lastInitializedEditIdRef.current = editingTextId;
+      isComposingRef.current = false;
+      const activeItem = texts.find((t) => t.id === editingTextId);
+      setEditingDraftText(activeItem?.text ?? '');
+    }
+  }, [isFocusedPane, editingTextId, texts]);
+
   useEffect(() => {
     if (isFocusedPane && editingTextId && textareaRef.current) {
       const el = textareaRef.current;
@@ -1174,7 +1191,9 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
 
     if (editingTextId) {
       const currentEditing = texts.find((t) => t.id === editingTextId);
-      if (currentEditing && currentEditing.text.trim().length === 0) {
+      const currentLiveVal =
+        textareaRef.current?.value ?? currentEditing?.text ?? '';
+      if (currentEditing && currentLiveVal.trim().length === 0) {
         const targetY = Math.max(0, clickPt.y - currentEditing.fontSize * 0.6);
         onUpdateTextLive(currentEditing.id, (item) => ({
           ...item,
@@ -1187,6 +1206,11 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
         requestAnimationFrame(() => textareaRef.current?.focus());
         return;
       }
+      if (currentEditing && textareaRef.current && textareaRef.current.value !== currentEditing.text) {
+        const val = textareaRef.current.value;
+        onUpdateTextLive(currentEditing.id, (prev) => ({ ...prev, text: val }));
+      }
+      isComposingRef.current = false;
       onEditTextId(null);
       onSelectEntity(null);
       onFlushPendingGesture();
@@ -1239,6 +1263,14 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
     e.preventDefault();
 
     if (editingTextId && editingTextId !== item.id) {
+      if (textareaRef.current) {
+        const currentEditing = texts.find((t) => t.id === editingTextId);
+        if (currentEditing && textareaRef.current.value !== currentEditing.text) {
+          const val = textareaRef.current.value;
+          onUpdateTextLive(editingTextId, (prev) => ({ ...prev, text: val }));
+        }
+      }
+      isComposingRef.current = false;
       onEditTextId(null);
       onFlushPendingGesture();
     }
@@ -1871,7 +1903,27 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
             const showToolbar = isTextTool(activeTool) && (isSelected || isEditing);
             const placeToolbarBelow = item.y * scale < 52;
             const lineHeightPx = item.fontSize * WORKSHEET_LINE_HEIGHT;
-            const linesOfText = (item.text || ' ').split('\n');
+            const displayDraft = isEditing ? editingDraftText : item.text;
+            const linesOfText = (displayDraft || ' ').split('\n');
+
+            const commitAndCloseEditor = () => {
+              const finalRaw = textareaRef.current
+                ? textareaRef.current.value
+                : editingDraftText;
+              isComposingRef.current = false;
+              const finalVal = item.isLetterBox
+                ? finalRaw.replace(/[^a-zA-Z0-9]/g, '').slice(-1).toUpperCase()
+                : finalRaw;
+              if (finalVal !== item.text) {
+                onUpdateTextLive(item.id, (prev) => ({
+                  ...prev,
+                  text: finalVal,
+                }));
+              }
+              onEditTextId(null);
+              onSelectEntity(null);
+              onFlushPendingGesture();
+            };
 
             return (
               <div
@@ -1916,11 +1968,7 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
                         type="button"
                         className="text-mini-btn primary"
                         title="Finish writing"
-                        onClick={() => {
-                          onEditTextId(null);
-                          onSelectEntity(null);
-                          onFlushPendingGesture();
-                        }}
+                        onClick={commitAndCloseEditor}
                       >
                         <Check size={14} />
                         <span>Done</span>
@@ -1986,12 +2034,12 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
                         lineHeight: `${lineHeightPx}px`,
                       }}
                     >
-                      {item.text || (item.isLetterBox ? 'A' : 'Type here')}
+                      {editingDraftText || (item.isLetterBox ? 'A' : 'Type here')}
                       {'\u200b'}
                     </span>
                     <textarea
                       ref={textareaRef}
-                      value={item.text}
+                      value={editingDraftText}
                       placeholder={item.isLetterBox ? 'A' : 'Type here'}
                       rows={item.isLetterBox ? 1 : Math.max(1, linesOfText.length)}
                       className={`worksheet-text-input ${
@@ -2005,6 +2053,33 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
                         lineHeight: `${lineHeightPx}px`,
                         color: item.color,
                       }}
+                      onCompositionStart={() => {
+                        isComposingRef.current = true;
+                      }}
+                      onCompositionUpdate={(e) => {
+                        setEditingDraftText(e.currentTarget.value);
+                      }}
+                      onCompositionEnd={(e) => {
+                        isComposingRef.current = false;
+                        const rawVal = e.currentTarget.value;
+                        if (item.isLetterBox) {
+                          const cleaned = rawVal
+                            .replace(/[^a-zA-Z0-9]/g, '')
+                            .slice(-1)
+                            .toUpperCase();
+                          setEditingDraftText(cleaned);
+                          onUpdateTextLive(item.id, (prev) => ({
+                            ...prev,
+                            text: cleaned,
+                          }));
+                        } else {
+                          setEditingDraftText(rawVal);
+                          onUpdateTextLive(item.id, (prev) => ({
+                            ...prev,
+                            text: rawVal,
+                          }));
+                        }
+                      }}
                       onChange={(e) => {
                         const rawVal = e.target.value;
                         if (item.isLetterBox) {
@@ -2012,28 +2087,37 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
                             .replace(/[^a-zA-Z0-9]/g, '')
                             .slice(-1)
                             .toUpperCase();
-                          onUpdateTextLive(item.id, (prev) => ({
-                            ...prev,
-                            text: cleaned,
-                          }));
+                          setEditingDraftText(cleaned);
+                          if (!isComposingRef.current) {
+                            onUpdateTextLive(item.id, (prev) => ({
+                              ...prev,
+                              text: cleaned,
+                            }));
+                          }
                         } else {
-                          onUpdateTextLive(item.id, (prev) => ({
-                            ...prev,
-                            text: rawVal,
-                          }));
+                          setEditingDraftText(rawVal);
+                          if (!isComposingRef.current) {
+                            onUpdateTextLive(item.id, (prev) => ({
+                              ...prev,
+                              text: rawVal,
+                            }));
+                          }
                         }
                       }}
                       onKeyDown={(e) => {
+                        if (
+                          e.nativeEvent.isComposing ||
+                          e.keyCode === 229 ||
+                          isComposingRef.current
+                        ) {
+                          return;
+                        }
                         if (e.key === 'Enter' && !e.shiftKey) {
                           e.preventDefault();
-                          onEditTextId(null);
-                          onSelectEntity(null);
-                          onFlushPendingGesture();
+                          commitAndCloseEditor();
                         } else if (e.key === 'Escape') {
                           e.preventDefault();
-                          onEditTextId(null);
-                          onSelectEntity(null);
-                          onFlushPendingGesture();
+                          commitAndCloseEditor();
                         }
                       }}
                     />
