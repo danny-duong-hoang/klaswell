@@ -1,0 +1,64 @@
+import type { LiveRole, WorksheetPage } from '../types';
+
+/**
+ * Sanitizes a raw list of page IDs into a unique list preserving original order,
+ * or returns null when unrestricted.
+ */
+export function normalizeAllowedPageIds(
+  rawIds: string[] | null | undefined,
+  allPages?: Pick<WorksheetPage, 'id'>[]
+): string[] | null {
+  if (!Array.isArray(rawIds)) return null;
+  const cleanSet = new Set(
+    rawIds.map((id) => (typeof id === 'string' ? id.trim() : '')).filter(Boolean)
+  );
+  if (!allPages) {
+    return Array.from(cleanSet);
+  }
+  return allPages.filter((p) => cleanSet.has(p.id)).map((p) => p.id);
+}
+
+/**
+ * Returns the subset of pages visible to the current participant.
+ * Teachers and local (offline) sessions always see all pages.
+ * Students only see pages whose IDs are in `allowedPageIds` when restricted.
+ */
+export function filterVisiblePagesForRole<T extends Pick<WorksheetPage, 'id'>>(
+  allPages: T[],
+  role: LiveRole | null | undefined,
+  allowedPageIds: string[] | null | undefined
+): T[] {
+  if (role !== 'student' || !Array.isArray(allowedPageIds)) {
+    return allPages;
+  }
+  const allowedSet = new Set(allowedPageIds);
+  return allPages.filter((p) => allowedSet.has(p.id));
+}
+
+/**
+ * Returns the list of page IDs covering an inclusive 0-based index range [startIdx..endIdx].
+ */
+export function buildPageRangeIds(
+  allPages: Pick<WorksheetPage, 'id'>[],
+  startIdx: number,
+  endIdx: number
+): string[] {
+  if (allPages.length === 0) return [];
+  const lo = Math.max(0, Math.min(allPages.length - 1, Math.min(startIdx, endIdx)));
+  const hi = Math.max(0, Math.min(allPages.length - 1, Math.max(startIdx, endIdx)));
+  return allPages.slice(lo, hi + 1).map((p) => p.id);
+}
+
+/**
+ * Maps Teacher's global 0-based page index inside `allPages` to the corresponding
+ * index inside Student's `visiblePages` (-1 if that page is hidden from the Student).
+ */
+export function mapGlobalPageIndexToVisibleIndex(
+  allPages: Pick<WorksheetPage, 'id'>[],
+  visiblePages: Pick<WorksheetPage, 'id'>[],
+  globalIndex: number
+): number {
+  const target = allPages[globalIndex];
+  if (!target) return -1;
+  return visiblePages.findIndex((p) => p.id === target.id);
+}

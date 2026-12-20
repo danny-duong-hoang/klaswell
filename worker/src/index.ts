@@ -30,6 +30,7 @@ export interface RoomControls {
   activeRightIndex: number;
   isSplitView: boolean;
   spotlightBoardKey: string | null;
+  allowedPageIds?: string[] | null;
 }
 
 export interface AudioPlaybackState {
@@ -108,6 +109,7 @@ const DEFAULT_CONTROLS: RoomControls = {
   activeRightIndex: 1,
   isSplitView: false,
   spotlightBoardKey: null,
+  allowedPageIds: null,
 };
 
 const DEFAULT_AUDIO_PLAYBACK: AudioPlaybackState = {
@@ -1378,6 +1380,18 @@ export class ClassroomRoom extends DurableObject<Env> {
           patch.spotlightBoardKey === null || typeof patch.spotlightBoardKey === 'string'
             ? patch.spotlightBoardKey
             : current.spotlightBoardKey,
+        allowedPageIds:
+          patch.allowedPageIds === null
+            ? null
+            : Array.isArray(patch.allowedPageIds)
+              ? Array.from(
+                  new Set(
+                    patch.allowedPageIds
+                      .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+                      .map((id) => id.trim())
+                  )
+                )
+              : (current.allowedPageIds ?? null),
       };
 
       this.sql.exec(

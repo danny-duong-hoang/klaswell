@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   ChevronDown,
@@ -20,6 +20,7 @@ import { ConfirmModal } from './components/ConfirmModal';
 import { LiveClassroomBar } from './components/LiveClassroomBar';
 import { LiveClassroomModal } from './components/LiveClassroomModal';
 import { PageNavigationBar } from './components/PageNavigationBar';
+import { PageScopeModal } from './components/PageScopeModal';
 import { ReadingPageModal } from './components/ReadingPageModal';
 import { ReadingTextStage } from './components/ReadingTextStage';
 import { SettingsModal } from './components/SettingsModal';
@@ -44,6 +45,10 @@ import {
   snapshotHasWork,
   useWorkHistory,
 } from './hooks/useWorkHistory';
+import {
+  filterVisiblePagesForRole,
+  mapGlobalPageIndexToVisibleIndex,
+} from './utils/pageScopeLogic';
 import type {
   AppSettings,
   AudioAsset,
@@ -184,6 +189,7 @@ export const App: React.FC = () => {
     return cleanPath === '/dashboard' || viewParam === 'dashboard';
   });
   const [showLiveModal, setShowLiveModal] = useState<boolean>(false);
+  const [showPageScopeModal, setShowPageScopeModal] = useState<boolean>(false);
   const [showReadingCreatorModal, setShowReadingCreatorModal] =
     useState<boolean>(false);
   const [editingReadingPage, setEditingReadingPage] =
@@ -467,12 +473,6 @@ export const App: React.FC = () => {
       } else {
         lastLoadedAssetsVersionRef.current = initialRoom.assetsVersion;
       }
-
-      if (selfRole === 'student' && initialRoom.controls.followTeacher) {
-        setLeftPageIndex(initialRoom.controls.activeLeftIndex);
-        setRightPageIndex(initialRoom.controls.activeRightIndex);
-        setIsSplitView(initialRoom.controls.isSplitView);
-      }
     },
     onRemoteBoardUpdate: ({ boardKey, pageId, snapshot }) => {
       if (boardKey !== activeBoardKeyRef.current) return;
@@ -524,12 +524,8 @@ export const App: React.FC = () => {
         void applyRemoteRoomAssets(updatedRoom, true);
       }
     },
-    onControlsUpdated: (nextControls) => {
-      if (teacherSessionRef.current?.role === 'student' && nextControls.followTeacher) {
-        setLeftPageIndex(nextControls.activeLeftIndex);
-        setRightPageIndex(nextControls.activeRightIndex);
-        setIsSplitView(nextControls.isSplitView);
-      }
+    onControlsUpdated: () => {
+      // Student followTeacher & page-scope remapping handled reactively via useEffect
     },
     onAudioSync: () => {
       // Handled reactively via liveRoom?.audioPlayback prop on AudioPlayerBar
@@ -648,14 +644,106 @@ export const App: React.FC = () => {
     setShowLiveModal(true);
   }, [connectToRoom]);
 
-  const safeLeftIndex = Math.max(0, Math.min(pages.length - 1, leftPageIndex));
-  const safeRightIndex = Math.max(0, Math.min(pages.length - 1, rightPageIndex));
+  const visiblePages = useMemo(
+    () =>
+      filterVisiblePagesForRole(
+        pages,
+        liveSession?.role ?? null,
+        liveControls.allowedPageIds
+      ),
+    [pages, liveSession?.role, liveControls.allowedPageIds]
+  );
+
+  const studentAllowedPagesCount = useMemo(
+    () =>
+      filterVisiblePagesForRole(
+        pages,
+        'student',
+        liveControls.allowedPageIds
+      ).length,
+    [pages, liveControls.allowedPageIds]
+  );
+
+  const safeLeftIndex = Math.max(0, Math.min(visiblePages.length - 1, leftPageIndex));
+  const safeRightIndex = Math.max(0, Math.min(visiblePages.length - 1, rightPageIndex));
 
   const focusedPageIndex =
-    isSplitView && pages.length > 1 && focusedSlot === 'right'
+    isSplitView && visiblePages.length > 1 && focusedSlot === 'right'
       ? safeRightIndex
       : safeLeftIndex;
-  const focusedPage = pages[focusedPageIndex] ?? null;
+  const focusedPage = visiblePages[focusedPageIndex] ?? null;
+
+  // Keep student's current page stable when allowedPageIds changes, and sync followTeacher onto visiblePages only
+  const prevVisiblePageIdsRef = useRef<string[]>([]);
+  useEffect(() => {
+    const prevIds = prevVisiblePageIdsRef.current;
+    const nextIds = visiblePages.map((p) => p.id);
+    prevVisiblePageIdsRef.current = nextIds;
+
+    if (liveSession?.role !== 'student') return;
+
+    const prevLeftId = prevIds[leftPageIndex] ?? null;
+    const prevRightId = prevIds[rightPageIndex] ?? null;
+    const didVisibleListChange =
+      prevIds.length !== nextIds.length ||
+      prevIds.some((id, idx) => nextIds[idx] !== id);
+
+    if (didVisibleListChange) {
+      if (prevLeftId) {
+        const preservedLeft = nextIds.indexOf(prevLeftId);
+        if (preservedLeft >= 0 && preservedLeft !== leftPageIndex) {
+          setLeftPageIndex(preservedLeft);
+        }
+      }
+      if (prevRightId) {
+        const preservedRight = nextIds.indexOf(prevRightId);
+        if (preservedRight >= 0 && preservedRight !== rightPageIndex) {
+          setRightPageIndex(preservedRight);
+        }
+      }
+      if (visiblePages.length <= 1) {
+        setIsSplitView(false);
+        setFocusedSlot('left');
+      }
+    }
+
+    if (!liveControls.followTeacher) return;
+
+    const mappedLeft = mapGlobalPageIndexToVisibleIndex(
+      pages,
+      visiblePages,
+      liveControls.activeLeftIndex
+    );
+    const mappedRight = mapGlobalPageIndexToVisibleIndex(
+      pages,
+      visiblePages,
+      liveControls.activeRightIndex
+    );
+
+    if (mappedLeft >= 0) {
+      setLeftPageIndex(mappedLeft);
+    }
+    if (liveControls.isSplitView && visiblePages.length > 1) {
+      if (mappedRight >= 0) {
+        setRightPageIndex(mappedRight);
+      }
+      if (mappedLeft >= 0 && mappedRight >= 0) {
+        setIsSplitView(true);
+      }
+    } else if (mappedLeft >= 0) {
+      setIsSplitView(false);
+    }
+  }, [
+    liveSession?.role,
+    pages,
+    visiblePages,
+    leftPageIndex,
+    rightPageIndex,
+    liveControls.followTeacher,
+    liveControls.activeLeftIndex,
+    liveControls.activeRightIndex,
+    liveControls.isSplitView,
+  ]);
 
   // Compute active live boardKey & read-only lock status
   const activeBoardKey = !liveSession
@@ -833,7 +921,13 @@ export const App: React.FC = () => {
         });
       }
     } else {
-      sendStudentStatus({ currentPageIndex: focusedPageIndex });
+      const globalFocusedIndex = focusedPage
+        ? pages.findIndex((p) => p.id === focusedPage.id)
+        : -1;
+      sendStudentStatus({
+        currentPageIndex:
+          globalFocusedIndex >= 0 ? globalFocusedIndex : focusedPageIndex,
+      });
     }
   }, [
     liveSession,
@@ -844,7 +938,9 @@ export const App: React.FC = () => {
     safeLeftIndex,
     safeRightIndex,
     isSplitView,
+    focusedPage,
     focusedPageIndex,
+    pages,
     liveControls.activeLeftIndex,
     liveControls.activeRightIndex,
     liveControls.isSplitView,
@@ -1003,31 +1099,31 @@ export const App: React.FC = () => {
 
   const handleSelectActivePage = useCallback(
     (nextIndex: number) => {
-      if (isStudentPageLocked) return;
-      const clamped = Math.max(0, Math.min(pages.length - 1, nextIndex));
+      if (isStudentPageLocked || visiblePages.length === 0) return;
+      const clamped = Math.max(0, Math.min(visiblePages.length - 1, nextIndex));
       clearSelectionAndFlush();
       setShowAllToolsOverride(false);
       setLeftPageIndex(clamped);
       setFocusedSlot('left');
     },
-    [isStudentPageLocked, pages.length, clearSelectionAndFlush]
+    [isStudentPageLocked, visiblePages.length, clearSelectionAndFlush]
   );
 
   const handleSelectCompanionPage = useCallback(
     (nextRightIndex: number) => {
-      if (isStudentPageLocked) return;
-      const clamped = Math.max(0, Math.min(pages.length - 1, nextRightIndex));
+      if (isStudentPageLocked || visiblePages.length === 0) return;
+      const clamped = Math.max(0, Math.min(visiblePages.length - 1, nextRightIndex));
       clearSelectionAndFlush();
       setRightPageIndex(clamped);
       if (isSplitView) {
         setFocusedSlot('right');
       }
     },
-    [isStudentPageLocked, pages.length, isSplitView, clearSelectionAndFlush]
+    [isStudentPageLocked, visiblePages.length, isSplitView, clearSelectionAndFlush]
   );
 
   const handleSwapSplitPages = useCallback(() => {
-    if (isStudentPageLocked || pages.length <= 1 || !isSplitView) return;
+    if (isStudentPageLocked || visiblePages.length <= 1 || !isSplitView) return;
     clearSelectionAndFlush();
     const prevLeft = safeLeftIndex;
     const prevRight = safeRightIndex;
@@ -1038,7 +1134,7 @@ export const App: React.FC = () => {
     setFocusedSlot((prev) => (prev === 'left' ? 'right' : 'left'));
   }, [
     isStudentPageLocked,
-    pages.length,
+    visiblePages.length,
     isSplitView,
     safeRightIndex,
     safeLeftIndex,
@@ -1078,14 +1174,14 @@ export const App: React.FC = () => {
   );
 
   const handleToggleSplitView = useCallback(() => {
-    if (isStudentPageLocked || pages.length <= 1) return;
+    if (isStudentPageLocked || visiblePages.length <= 1) return;
     clearSelectionAndFlush();
     setIsSplitView((prev) => {
       const next = !prev;
       if (next) {
         if (safeRightIndex === safeLeftIndex) {
           const paired =
-            safeLeftIndex + 1 < pages.length
+            safeLeftIndex + 1 < visiblePages.length
               ? safeLeftIndex + 1
               : Math.max(0, safeLeftIndex - 1);
           setRightPageIndex(paired);
@@ -1103,7 +1199,7 @@ export const App: React.FC = () => {
     });
   }, [
     isStudentPageLocked,
-    pages.length,
+    visiblePages.length,
     safeLeftIndex,
     safeRightIndex,
     focusedSlot,
@@ -1165,9 +1261,23 @@ export const App: React.FC = () => {
       });
       if (liveSession?.role === 'teacher') {
         setHasLocalUnsyncedAssets(true);
+        if (
+          Array.isArray(liveControls.allowedPageIds) &&
+          liveControls.allowedPageIds.includes(pageId)
+        ) {
+          sendTeacherControls({
+            allowedPageIds: liveControls.allowedPageIds.filter((id) => id !== pageId),
+          });
+        }
       }
     },
-    [pages.length, clearSelectionAndFlush, liveSession?.role]
+    [
+      pages.length,
+      clearSelectionAndFlush,
+      liveSession?.role,
+      liveControls.allowedPageIds,
+      sendTeacherControls,
+    ]
   );
 
   const handleSelectTool = useCallback(
@@ -1420,7 +1530,7 @@ export const App: React.FC = () => {
     handleExitStudentFullscreen,
   ]);
 
-  const isSplitActive = isSplitView && pages.length > 1;
+  const isSplitActive = isSplitView && visiblePages.length > 1;
   const activeZoomSlot: 'left' | 'right' = isSplitActive
     ? focusedSlot
     : 'left';
@@ -1503,7 +1613,7 @@ export const App: React.FC = () => {
   };
 
   const handleDownloadAllPdf = async () => {
-    if (pages.length === 0 || isExporting) return;
+    if (visiblePages.length === 0 || isExporting) return;
 
     if (focusedPage && editingTextId) {
       setEditingTextId(null);
@@ -1513,11 +1623,11 @@ export const App: React.FC = () => {
 
     setIsExporting(true);
     try {
-      const pdfBlob = await exportAllPagesToPdfBlob(pages, (pid) =>
+      const pdfBlob = await exportAllPagesToPdfBlob(visiblePages, (pid) =>
         getPageSnapshot(pid)
       );
       const baseName =
-        pages[0].name
+        visiblePages[0].name
           .replace(/\s*-\s*Trang\s*\d+$/i, '')
           .replace(/\.[^.]+$/, '')
           .replace(/\s+/g, '-') || 'completed-worksheets';
@@ -1704,6 +1814,12 @@ export const App: React.FC = () => {
       if (syncTasks.length > 0) {
         await Promise.all(syncTasks);
       }
+      if (
+        Array.isArray(liveControls.allowedPageIds) &&
+        !liveControls.allowedPageIds.some((id) => pages.some((p) => p.id === id))
+      ) {
+        sendTeacherControls({ allowedPageIds: null });
+      }
       setHasLocalUnsyncedAssets(false);
       setLiveNotice('Đã cập nhật đề và audio mới lên lớp!');
       window.setTimeout(() => setLiveNotice(null), 2400);
@@ -1716,7 +1832,14 @@ export const App: React.FC = () => {
     } finally {
       setIsSyncingAssets(false);
     }
-  }, [liveSession, pages, audio, liveRoom?.audio]);
+  }, [
+    liveSession,
+    pages,
+    audio,
+    liveRoom?.audio,
+    liveControls.allowedPageIds,
+    sendTeacherControls,
+  ]);
 
   const handleLeaveLiveRoom = useCallback(() => {
     connectedRoomCodeRef.current = null;
@@ -1992,8 +2115,8 @@ export const App: React.FC = () => {
     [pages.length, focusedPageIndex, liveSession?.role]
   );
 
-  const leftPage = pages[safeLeftIndex] ?? null;
-  const rightPage = pages[safeRightIndex] ?? null;
+  const leftPage = visiblePages[safeLeftIndex] ?? null;
+  const rightPage = visiblePages[safeRightIndex] ?? null;
 
   return (
     <div
@@ -2221,6 +2344,13 @@ export const App: React.FC = () => {
               : undefined
           }
           isClosingRoom={isClosingLiveRoom}
+          totalPagesCount={pages.length}
+          visiblePagesCount={studentAllowedPagesCount}
+          onOpenPageScopeModal={
+            liveSession.role === 'teacher'
+              ? () => setShowPageScopeModal(true)
+              : undefined
+          }
         />
       )}
 
@@ -2250,6 +2380,23 @@ export const App: React.FC = () => {
             handleLeaveLiveRoom();
           }}
         />
+      ) : liveSession?.role === 'student' &&
+        pages.length > 0 &&
+        visiblePages.length === 0 ? (
+        <main className="onboarding-main">
+          <div
+            className="student-no-allowed-pages-card"
+            data-testid="student-no-allowed-pages"
+            role="status"
+          >
+            <Lock size={28} />
+            <h2>Giáo viên hiện đang tạm ẩn tất cả các trang</h2>
+            <p>
+              Vui lòng chờ giáo viên mở quyền truy cập trang bài tập phù hợp cho
+              bạn.
+            </p>
+          </div>
+        </main>
       ) : pages.length === 0 || !focusedPage ? (
         <main className="onboarding-main">
           <TeacherPanel
@@ -2293,7 +2440,7 @@ export const App: React.FC = () => {
           )}
 
           <PageNavigationBar
-            pages={pages}
+            pages={visiblePages}
             activePageIndex={isSplitView ? safeLeftIndex : focusedPageIndex}
             focusedPageIndex={focusedPageIndex}
             companionPageIndex={safeRightIndex}
@@ -2342,7 +2489,7 @@ export const App: React.FC = () => {
               onZoomIn={handleZoomIn}
               onZoomOut={handleZoomOut}
               onFitScreen={handleFitScreen}
-              totalPages={pages.length}
+              totalPages={visiblePages.length}
               onDownloadPng={handleDownloadCurrentPng}
               onDownloadPdf={handleDownloadAllPdf}
               isExporting={isExporting}
@@ -2453,7 +2600,7 @@ export const App: React.FC = () => {
                     className="split-pane-slot"
                     data-testid="split-pane-left"
                     style={
-                      isSplitView && pages.length > 1 && rightPage
+                      isSplitView && visiblePages.length > 1 && rightPage
                         ? {
                             width: `calc(${splitRatioPercent}% - 4px)`,
                             flex: '0 0 auto',
@@ -2464,7 +2611,7 @@ export const App: React.FC = () => {
                     {renderStagePane(
                       leftPage,
                       'left',
-                      isSplitView && pages.length > 1
+                      isSplitView && visiblePages.length > 1
                         ? `Page ${safeLeftIndex + 1}`
                         : undefined
                     )}
@@ -2530,7 +2677,7 @@ export const App: React.FC = () => {
                     )}
                   </div>
                 )}
-                {isSplitView && pages.length > 1 && rightPage && (
+                {isSplitView && visiblePages.length > 1 && rightPage && (
                   <>
                     <div
                       className="split-resize-divider"
@@ -2663,6 +2810,20 @@ export const App: React.FC = () => {
         </main>
       )}
 
+      {/* Student Allowed Pages Scope Modal */}
+      <PageScopeModal
+        isOpen={showPageScopeModal}
+        pages={pages}
+        allowedPageIds={liveControls.allowedPageIds}
+        currentPageId={focusedPage?.id ?? null}
+        companionPageId={rightPage?.id ?? null}
+        isSplitView={isSplitActive}
+        onSaveAllowedPages={(nextAllowedIds) =>
+          sendTeacherControls({ allowedPageIds: nextAllowedIds })
+        }
+        onClose={() => setShowPageScopeModal(false)}
+      />
+
       {/* Live Classroom Setup / Join Modal */}
       <LiveClassroomModal
         isOpen={showLiveModal}
@@ -2708,7 +2869,7 @@ export const App: React.FC = () => {
       <ConfirmModal
         isOpen={showClearModal}
         title={
-          pages.length > 1
+          visiblePages.length > 1
             ? `Clear Page ${focusedPageIndex + 1}?`
             : 'Clear all your work?'
         }

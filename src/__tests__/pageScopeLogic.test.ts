@@ -1,0 +1,72 @@
+import { describe, expect, it } from 'vitest';
+import {
+  buildPageRangeIds,
+  filterVisiblePagesForRole,
+  mapGlobalPageIndexToVisibleIndex,
+  normalizeAllowedPageIds,
+} from '../utils/pageScopeLogic';
+
+const PAGES = [
+  { id: 'page-1' },
+  { id: 'page-2' },
+  { id: 'page-3' },
+  { id: 'page-4' },
+];
+
+describe('Student allowed page scope logic', () => {
+  it('normalizes null/undefined/empty/deduped IDs against current pages', () => {
+    expect(normalizeAllowedPageIds(null, PAGES)).toBeNull();
+    expect(normalizeAllowedPageIds(undefined, PAGES)).toBeNull();
+    expect(normalizeAllowedPageIds(['page-2', 'page-2', 'unknown'], PAGES)).toEqual([
+      'page-2',
+    ]);
+    expect(normalizeAllowedPageIds(['unknown'], PAGES)).toEqual([]);
+    expect(normalizeAllowedPageIds(['  page-3 ', '', 'page-1'])).toEqual([
+      'page-3',
+      'page-1',
+    ]);
+  });
+
+  it('always returns full pages list for teacher and offline roles', () => {
+    expect(filterVisiblePagesForRole(PAGES, 'teacher', ['page-2'])).toEqual(PAGES);
+    expect(filterVisiblePagesForRole(PAGES, null, ['page-2'])).toEqual(PAGES);
+    expect(filterVisiblePagesForRole(PAGES, undefined, [])).toEqual(PAGES);
+  });
+
+  it('filters visible pages for student while preserving booklet order', () => {
+    // Null allows all pages
+    expect(filterVisiblePagesForRole(PAGES, 'student', null)).toEqual(PAGES);
+
+    // Non-contiguous subset preserves original page order
+    expect(
+      filterVisiblePagesForRole(PAGES, 'student', ['page-4', 'page-2'])
+    ).toEqual([{ id: 'page-2' }, { id: 'page-4' }]);
+
+    // Empty array hides all pages from student
+    expect(filterVisiblePagesForRole(PAGES, 'student', [])).toEqual([]);
+  });
+
+  it('builds inclusive ranges even when start > end or indices are out of bounds', () => {
+    expect(buildPageRangeIds(PAGES, 1, 2)).toEqual(['page-2', 'page-3']);
+    expect(buildPageRangeIds(PAGES, 3, 1)).toEqual([
+      'page-2',
+      'page-3',
+      'page-4',
+    ]);
+    expect(buildPageRangeIds(PAGES, -5, 1)).toEqual(['page-1', 'page-2']);
+    expect(buildPageRangeIds([], 0, 2)).toEqual([]);
+  });
+
+  it('maps teacher global index to student visible index or -1 when page is hidden', () => {
+    const visible = filterVisiblePagesForRole(PAGES, 'student', [
+      'page-2',
+      'page-4',
+    ]);
+
+    expect(mapGlobalPageIndexToVisibleIndex(PAGES, visible, 0)).toBe(-1); // page-1 hidden
+    expect(mapGlobalPageIndexToVisibleIndex(PAGES, visible, 1)).toBe(0); // page-2 -> visible[0]
+    expect(mapGlobalPageIndexToVisibleIndex(PAGES, visible, 2)).toBe(-1); // page-3 hidden
+    expect(mapGlobalPageIndexToVisibleIndex(PAGES, visible, 3)).toBe(1); // page-4 -> visible[1]
+    expect(mapGlobalPageIndexToVisibleIndex(PAGES, [], 1)).toBe(-1);
+  });
+});

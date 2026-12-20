@@ -225,6 +225,8 @@ export interface RoomControls {
   activeRightIndex: number;
   isSplitView: boolean;
   spotlightBoardKey: string | null;
+  /** Optional list of WorksheetPage IDs students are allowed to see (null/undefined = all pages) */
+  allowedPageIds?: string[] | null;
 }
 
 export interface AudioPlaybackState {

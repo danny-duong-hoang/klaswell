@@ -6,6 +6,7 @@ import {
   Copy,
   Eye,
   EyeOff,
+  Layers,
   Lock,
   LogOut,
   MousePointerClick,
@@ -34,11 +35,14 @@ interface LiveClassroomBarProps {
   hasLocalUnsyncedAssets: boolean;
   isSyncingAssets: boolean;
   hasAudio: boolean;
+  totalPagesCount: number;
+  visiblePagesCount: number;
   silentStudentInspection?: boolean;
   onSelectBoardKey: (boardKey: string) => void;
   onToggleCollaborationMode: () => void;
   onToggleLockDrawing: () => void;
   onTogglePageLock: () => void;
+  onOpenPageScopeModal?: () => void;
   onToggleFollowTeacher: () => void;
   onToggleSyncAudio: () => void;
   onToggleSpotlight: (boardKey: string | null) => void;
@@ -64,11 +68,14 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
   hasLocalUnsyncedAssets,
   isSyncingAssets,
   hasAudio,
+  totalPagesCount,
+  visiblePagesCount,
   silentStudentInspection = true,
   onSelectBoardKey,
   onToggleCollaborationMode,
   onToggleLockDrawing,
   onTogglePageLock,
+  onOpenPageScopeModal,
   onToggleFollowTeacher,
   onToggleSyncAudio,
   onToggleSpotlight,
@@ -186,6 +193,25 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
               <span>{controls.pageLock ? 'Đang khóa trang' : 'Khóa trang HS'}</span>
             </button>
 
+            {totalPagesCount > 1 && onOpenPageScopeModal && (
+              <button
+                type="button"
+                className={`live-chip-btn ${
+                  Array.isArray(controls.allowedPageIds) ? 'is-warning' : ''
+                }`}
+                data-testid="btn-live-page-scope"
+                onClick={onOpenPageScopeModal}
+                title="Chọn các trang học sinh được phép xem và làm bài (ẩn các trang còn lại)"
+              >
+                <Layers size={14} />
+                <span>
+                  {Array.isArray(controls.allowedPageIds)
+                    ? `Trang HS: ${visiblePagesCount}/${totalPagesCount}`
+                    : 'Trang HS: Tất cả'}
+                </span>
+              </button>
+            )}
+
             <button
               type="button"
               className={`live-chip-btn ${
@@ -259,6 +285,16 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
                 <span>Đang khóa chuyển trang</span>
               </span>
             )}
+            {Array.isArray(controls.allowedPageIds) &&
+              visiblePagesCount < totalPagesCount && (
+                <span
+                  className="live-status-pill is-info"
+                  data-testid="student-page-scope-badge"
+                >
+                  <Layers size={13} />
+                  <span>Phạm vi: {visiblePagesCount} trang</span>
+                </span>
+              )}
             {controls.spotlightBoardKey && (
               <span
                 className="live-status-pill is-spotlight"

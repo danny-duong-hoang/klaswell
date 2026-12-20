@@ -58,6 +58,7 @@ const DEFAULT_CONTROLS: RoomControls = {
   activeRightIndex: 1,
   isSplitView: false,
   spotlightBoardKey: null,
+  allowedPageIds: null,
 };
 
 export function useClassroom(callbacks: UseClassroomCallbacks) {

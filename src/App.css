@@ -4747,3 +4747,225 @@ textarea {
   font-weight: 700;
   white-space: nowrap;
 }
+
+/* =========================================================
+   Page Scope Modal (Teacher controls student visible pages)
+   ========================================================= */
+
+.page-scope-modal-card {
+  width: min(620px, 95vw);
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.page-scope-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.page-scope-preset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 9px;
+  border: 1.5px solid #cbd5e1;
+  background: #f8fafc;
+  color: #1e293b;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.page-scope-preset-btn:hover {
+  background: #e2e8f0;
+}
+
+.page-scope-preset-btn.is-accent {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+
+.page-scope-preset-btn.is-accent:hover {
+  background: #dbeafe;
+}
+
+.page-scope-range-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #334155;
+}
+
+.page-scope-range-label {
+  font-weight: 700;
+}
+
+.page-scope-select {
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1.5px solid #cbd5e1;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.page-scope-range-btn {
+  margin-left: auto;
+  padding: 5px 11px;
+  border-radius: 7px;
+  border: 1.5px solid #3b82f6;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.page-scope-range-btn:hover {
+  background: #1d4ed8;
+}
+
+.page-scope-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+.page-scope-list-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.82rem;
+  color: #475569;
+}
+
+.page-scope-clear-btn {
+  border: none;
+  background: transparent;
+  color: #2563eb;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 2px 6px;
+}
+
+.page-scope-clear-btn:hover {
+  text-decoration: underline;
+}
+
+.page-scope-checklist {
+  max-height: 260px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-right: 4px;
+}
+
+.page-scope-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1.5px solid #e2e8f0;
+  background: #ffffff;
+  cursor: pointer;
+  font-size: 0.84rem;
+}
+
+.page-scope-item.is-checked {
+  background: #eff6ff;
+  border-color: #93c5fd;
+}
+
+.page-scope-num {
+  font-weight: 800;
+  color: #1e293b;
+  flex-shrink: 0;
+}
+
+.page-scope-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #475569;
+}
+
+.page-scope-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #475569;
+  font-size: 0.72rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.page-scope-current-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #dbeafe;
+  color: #1d4ed8;
+  font-size: 0.7rem;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.page-scope-warning {
+  margin: 0;
+  color: #dc2626;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.student-no-allowed-pages-card {
+  max-width: 440px;
+  margin: 48px auto;
+  padding: 28px 24px;
+  border-radius: 16px;
+  background: #ffffff;
+  border: 1.5px solid #e2e8f0;
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.08);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  color: #1e293b;
+}
+
+.student-no-allowed-pages-card svg {
+  color: #d97706;
+}
+
+.student-no-allowed-pages-card h2 {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 800;
+}
+
+.student-no-allowed-pages-card p {
+  margin: 0;
+  font-size: 0.88rem;
+  color: #64748b;
+}
