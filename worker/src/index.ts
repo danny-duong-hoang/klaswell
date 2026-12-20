@@ -1385,22 +1385,25 @@ export class ClassroomRoom extends DurableObject<Env> {
         JSON.stringify(next)
       );
 
-      if (
+      const spotlightPages =
         next.spotlightBoardKey &&
         next.spotlightBoardKey !== current.spotlightBoardKey
-      ) {
-        const spotlightBoards = this.getBoardsMap([next.spotlightBoardKey]);
-        this.broadcastAll({
-          type: 'spotlight_boards',
-          boardKey: next.spotlightBoardKey,
-          pages: spotlightBoards[next.spotlightBoardKey] ?? {},
-        });
-      }
+          ? this.getBoardsMap([next.spotlightBoardKey])[next.spotlightBoardKey] ?? {}
+          : undefined;
 
       this.broadcastAll({
         type: 'controls_updated',
         controls: next,
+        ...(spotlightPages !== undefined ? { spotlightPages } : {}),
       });
+
+      if (spotlightPages !== undefined && next.spotlightBoardKey) {
+        this.broadcastAll({
+          type: 'spotlight_boards',
+          boardKey: next.spotlightBoardKey,
+          pages: spotlightPages,
+        });
+      }
       return;
     }
 

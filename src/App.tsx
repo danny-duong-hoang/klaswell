@@ -39,7 +39,11 @@ import {
   toNaturalSize,
 } from './constants';
 import { useClassroom } from './hooks/useClassroom';
-import { useWorkHistory } from './hooks/useWorkHistory';
+import {
+  normalizeWorkSnapshot,
+  snapshotHasWork,
+  useWorkHistory,
+} from './hooks/useWorkHistory';
 import type {
   AppSettings,
   AudioAsset,
@@ -50,6 +54,7 @@ import type {
   ReadingTextDocument,
   RoomSummary,
   ToolType,
+  WorkSnapshot,
   WorksheetPage,
 } from './types';
 import {
@@ -207,16 +212,28 @@ export const App: React.FC = () => {
   const lastLaserSentAtRef = useRef<number>(0);
   const boardSyncTimersRef = useRef<Record<string, number>>({});
   const prevActiveBoardKeyRef = useRef<string>('local');
+  const prevIsReadOnlyRef = useRef<boolean>(false);
+  const pendingCreateRoomSnapshotsRef = useRef<Record<string, WorkSnapshot> | null>(
+    null
+  );
   const teacherSessionRef = useRef<{
     role: 'teacher' | 'student';
     participantId: string;
   } | null>(null);
+
+  const clearAllBoardSyncTimers = useCallback(() => {
+    for (const key of Object.keys(boardSyncTimersRef.current)) {
+      window.clearTimeout(boardSyncTimersRef.current[key]);
+      delete boardSyncTimersRef.current[key];
+    }
+  }, []);
 
   // Track object URLs for cleanup on unmount
   const pageUrlsRef = useRef<string[]>([]);
   const audioUrlRef = useRef<string | null>(null);
 
   const {
+    historyBoardKey,
     historiesByPage,
     getPageSnapshot,
     canUndoPage,
@@ -377,14 +394,30 @@ export const App: React.FC = () => {
         setTeacherViewedBoardKey(initialBoardKey);
       }
 
-      const initialSnapshots = boardsByKey[initialBoardKey] ?? {};
-      const nextSyncedMap: Record<string, string> = {};
-      for (const [pid, snap] of Object.entries(initialSnapshots)) {
-        nextSyncedMap[`${initialBoardKey}:${pid}`] = JSON.stringify(snap);
+      clearAllBoardSyncTimers();
+      const rawInitialSnapshots = boardsByKey[initialBoardKey] ?? {};
+      const pendingPreRoom = pendingCreateRoomSnapshotsRef.current;
+      pendingCreateRoomSnapshotsRef.current = null;
+
+      if (
+        selfRole === 'teacher' &&
+        pendingPreRoom &&
+        Object.keys(rawInitialSnapshots).length === 0
+      ) {
+        lastSyncedJsonRef.current = {};
+        prevActiveBoardKeyRef.current = initialBoardKey;
+        replaceAllPageSnapshots(pendingPreRoom, initialBoardKey);
+      } else {
+        const nextSyncedMap: Record<string, string> = {};
+        for (const [pid, snap] of Object.entries(rawInitialSnapshots)) {
+          const normalized = normalizeWorkSnapshot(snap);
+          nextSyncedMap[`${initialBoardKey}:${pid}`] =
+            JSON.stringify(normalized);
+        }
+        lastSyncedJsonRef.current = nextSyncedMap;
+        prevActiveBoardKeyRef.current = initialBoardKey;
+        replaceAllPageSnapshots(rawInitialSnapshots, initialBoardKey);
       }
-      lastSyncedJsonRef.current = nextSyncedMap;
-      prevActiveBoardKeyRef.current = initialBoardKey;
-      replaceAllPageSnapshots(initialSnapshots);
 
       const shouldReloadRemoteAssets =
         selfRole === 'student' ||
@@ -406,18 +439,32 @@ export const App: React.FC = () => {
     },
     onRemoteBoardUpdate: ({ boardKey, pageId, snapshot }) => {
       if (boardKey !== activeBoardKeyRef.current) return;
-      lastSyncedJsonRef.current[`${boardKey}:${pageId}`] =
-        JSON.stringify(snapshot);
-      applyRemotePageSnapshot(pageId, snapshot);
+      const normalized = normalizeWorkSnapshot(snapshot);
+      const syncKey = `${boardKey}:${pageId}`;
+      lastSyncedJsonRef.current[syncKey] = JSON.stringify(normalized);
+      if (boardSyncTimersRef.current[syncKey] !== undefined) {
+        window.clearTimeout(boardSyncTimersRef.current[syncKey]);
+        delete boardSyncTimersRef.current[syncKey];
+      }
+      applyRemotePageSnapshot(pageId, normalized);
     },
     onSpotlightBoardsLoaded: (boardKey, spotlightPages) => {
       if (activeBoardKeyRef.current !== boardKey) return;
+      // Do not clobber a spotlighted student's own live board if they already own it and weren't returning from read-only
+      if (
+        boardKey === teacherSessionRef.current?.participantId &&
+        !prevIsReadOnlyRef.current
+      ) {
+        return;
+      }
+      clearAllBoardSyncTimers();
       const nextSyncedMap: Record<string, string> = {};
       for (const [pid, snap] of Object.entries(spotlightPages)) {
-        nextSyncedMap[`${boardKey}:${pid}`] = JSON.stringify(snap);
+        const normalized = normalizeWorkSnapshot(snap);
+        nextSyncedMap[`${boardKey}:${pid}`] = JSON.stringify(normalized);
       }
       lastSyncedJsonRef.current = nextSyncedMap;
-      replaceAllPageSnapshots(spotlightPages);
+      replaceAllPageSnapshots(spotlightPages, boardKey);
     },
     onAssetsUpdated: (updatedRoom) => {
       if (teacherSessionRef.current?.role === 'student') {
@@ -603,37 +650,87 @@ export const App: React.FC = () => {
   // Switch displayed board snapshots whenever activeBoardKey changes (e.g. Teacher picks a student, or Spotlight toggles)
   useEffect(() => {
     if (!liveSession) {
+      clearAllBoardSyncTimers();
       prevActiveBoardKeyRef.current = 'local';
+      prevIsReadOnlyRef.current = false;
       return;
     }
-    if (prevActiveBoardKeyRef.current === activeBoardKey) return;
+
+    const oldBoardKey = prevActiveBoardKeyRef.current;
+    const wasReadOnly = prevIsReadOnlyRef.current;
+    prevIsReadOnlyRef.current = isStageReadOnly;
+
+    if (oldBoardKey === activeBoardKey) return;
     prevActiveBoardKeyRef.current = activeBoardKey;
+
+    // Cancel every pending debounce timer so no stale snapshot from oldBoardKey can leak onto activeBoardKey
+    clearAllBoardSyncTimers();
+
+    // Flush any unsynced edits strictly to oldBoardKey before replacing history with the new board
+    if (
+      liveConnectionStatus === 'connected' &&
+      oldBoardKey !== 'local' &&
+      historyBoardKey === oldBoardKey &&
+      !wasReadOnly
+    ) {
+      for (const page of pages) {
+        const pid = page.id;
+        const normalized = normalizeWorkSnapshot(getPageSnapshot(pid));
+        const serialized = JSON.stringify(normalized);
+        const oldSyncKey = `${oldBoardKey}:${pid}`;
+        if (lastSyncedJsonRef.current[oldSyncKey] !== serialized) {
+          lastSyncedJsonRef.current[oldSyncKey] = serialized;
+          sendBoardUpdate(oldBoardKey, pid, normalized);
+        }
+      }
+    }
 
     setEditingTextId(null);
     setSelectedEntity(null);
     const boardSnapshots = getCachedBoard(activeBoardKey);
     const nextSyncedMap: Record<string, string> = {};
     for (const [pid, snap] of Object.entries(boardSnapshots)) {
-      nextSyncedMap[`${activeBoardKey}:${pid}`] = JSON.stringify(snap);
+      const normalized = normalizeWorkSnapshot(snap);
+      nextSyncedMap[`${activeBoardKey}:${pid}`] = JSON.stringify(normalized);
     }
     lastSyncedJsonRef.current = nextSyncedMap;
-    replaceAllPageSnapshots(boardSnapshots);
-  }, [liveSession, activeBoardKey, getCachedBoard, replaceAllPageSnapshots]);
+    replaceAllPageSnapshots(boardSnapshots, activeBoardKey);
+  }, [
+    liveSession,
+    liveConnectionStatus,
+    isStageReadOnly,
+    activeBoardKey,
+    historyBoardKey,
+    pages,
+    getPageSnapshot,
+    getCachedBoard,
+    replaceAllPageSnapshots,
+    sendBoardUpdate,
+    clearAllBoardSyncTimers,
+  ]);
 
   // Broadcast local edits on the active board to the live room (debounced cleanly per page)
   useEffect(() => {
     if (!liveSession || liveConnectionStatus !== 'connected') return;
     if (isStageReadOnly) return;
 
-    const currentBoardKey = activeBoardKeyRef.current;
+    const currentBoardKey = activeBoardKey;
     if (currentBoardKey === 'local') return;
+    // Never broadcast until useWorkHistory has atomically switched to currentBoardKey
+    if (historyBoardKey !== currentBoardKey) return;
 
     for (const page of pages) {
       const pid = page.id;
-      const snap = getPageSnapshot(pid);
-      const serialized = JSON.stringify(snap);
+      const normalized = normalizeWorkSnapshot(getPageSnapshot(pid));
+      const serialized = JSON.stringify(normalized);
       const syncKey = `${currentBoardKey}:${pid}`;
-      if (lastSyncedJsonRef.current[syncKey] === serialized) continue;
+      if (lastSyncedJsonRef.current[syncKey] === serialized) {
+        if (boardSyncTimersRef.current[syncKey] !== undefined) {
+          window.clearTimeout(boardSyncTimersRef.current[syncKey]);
+          delete boardSyncTimersRef.current[syncKey];
+        }
+        continue;
+      }
 
       if (boardSyncTimersRef.current[syncKey] !== undefined) {
         window.clearTimeout(boardSyncTimersRef.current[syncKey]);
@@ -642,13 +739,15 @@ export const App: React.FC = () => {
         delete boardSyncTimersRef.current[syncKey];
         if (activeBoardKeyRef.current !== currentBoardKey) return;
         lastSyncedJsonRef.current[syncKey] = serialized;
-        sendBoardUpdate(currentBoardKey, pid, snap);
+        sendBoardUpdate(currentBoardKey, pid, normalized);
       }, 150);
     }
   }, [
     liveSession,
     liveConnectionStatus,
     isStageReadOnly,
+    activeBoardKey,
+    historyBoardKey,
     pages,
     historiesByPage,
     getPageSnapshot,
@@ -1403,6 +1502,16 @@ export const App: React.FC = () => {
           await Promise.all(uploadTasks);
         }
 
+        const preRoomSnapshots: Record<string, WorkSnapshot> = {};
+        for (const [pid, entry] of Object.entries(historiesByPage)) {
+          const norm = normalizeWorkSnapshot(entry.present);
+          if (snapshotHasWork(norm)) {
+            preRoomSnapshots[pid] = norm;
+          }
+        }
+        pendingCreateRoomSnapshotsRef.current =
+          Object.keys(preRoomSnapshots).length > 0 ? preRoomSnapshots : null;
+
         const initialBoardKey =
           params.collaborationMode === 'shared' ? 'shared' : 'teacher';
         setTeacherViewedBoardKey(initialBoardKey);
@@ -1442,7 +1551,7 @@ export const App: React.FC = () => {
         setLiveBusyStatus(null);
       }
     },
-    [pages, audio, connectToRoom]
+    [pages, audio, historiesByPage, connectToRoom]
   );
 
   const handleJoinLiveRoom = useCallback(
@@ -1618,7 +1727,7 @@ export const App: React.FC = () => {
       const canEditDoc = !liveSession || liveSession.role === 'teacher';
       return (
         <ReadingTextStage
-          key={`${slot}-${pid}`}
+          key={`${activeBoardKey}-${slot}-${pid}`}
           page={page}
           paneLabel={paneLabel}
           isFocusedPane={isFocused}
@@ -1653,7 +1762,7 @@ export const App: React.FC = () => {
 
     return (
       <WorksheetStage
-        key={`${slot}-${pid}`}
+        key={`${activeBoardKey}-${slot}-${pid}`}
         page={page}
         paneLabel={paneLabel}
         isFocusedPane={isFocused}
@@ -1986,9 +2095,12 @@ export const App: React.FC = () => {
           onToggleSyncAudio={() =>
             sendTeacherControls({ syncAudio: !liveControls.syncAudio })
           }
-          onToggleSpotlight={(boardKey) =>
-            sendTeacherControls({ spotlightBoardKey: boardKey })
-          }
+          onToggleSpotlight={(boardKey) => {
+            if (boardKey) {
+              setTeacherViewedBoardKey(boardKey);
+            }
+            sendTeacherControls({ spotlightBoardKey: boardKey });
+          }}
           onToggleLaserMode={() => {
             setIsLaserMode((prev) => {
               const next = !prev;

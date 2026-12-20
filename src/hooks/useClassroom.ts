@@ -224,6 +224,13 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
 
         if (msgType === 'controls_updated') {
           const nextControls = msg.controls as RoomControls;
+          const spotlightPages = msg.spotlightPages as
+            | Record<string, WorkSnapshot>
+            | undefined;
+          if (nextControls.spotlightBoardKey && spotlightPages) {
+            boardsByKeyRef.current[nextControls.spotlightBoardKey] =
+              spotlightPages;
+          }
           setControls(nextControls);
           setRoom((prev) => (prev ? { ...prev, controls: nextControls } : prev));
           callbacksRef.current.onControlsUpdated(nextControls);

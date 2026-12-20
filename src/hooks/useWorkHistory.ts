@@ -26,7 +26,7 @@ export const EMPTY_WORK_SNAPSHOT: WorkSnapshot = {
   questionAnswers: {},
 };
 
-function normalizeWorkSnapshot(
+export function normalizeWorkSnapshot(
   raw?: Partial<WorkSnapshot> | null
 ): WorkSnapshot {
   if (!raw) return EMPTY_WORK_SNAPSHOT;
@@ -184,9 +184,12 @@ export function snapshotHasWork(snapshot: WorkSnapshot): boolean {
 }
 
 export function useWorkHistory() {
-  const [historiesByPage, setHistoriesByPage] = useState<
-    Record<string, PageHistoryEntry>
-  >({});
+  const [boardState, setBoardState] = useState<{
+    boardKey: string;
+    byPage: Record<string, PageHistoryEntry>;
+  }>({ boardKey: 'local', byPage: {} });
+  const historiesByPage = boardState.byPage;
+  const historyBoardKey = boardState.boardKey;
 
   // Gesture bases keyed by pageId for interactive drags (text, lines, stamps) and live typing
   const gestureBasesRef = useRef<Record<string, WorkSnapshot | null>>({});
@@ -204,13 +207,16 @@ export function useWorkHistory() {
       pageId: string,
       updater: (entry: PageHistoryEntry) => PageHistoryEntry
     ) => {
-      setHistoriesByPage((prev) => {
-        const current = prev[pageId] ?? DEFAULT_PAGE_HISTORY;
+      setBoardState((prev) => {
+        const current = prev.byPage[pageId] ?? DEFAULT_PAGE_HISTORY;
         const next = updater(current);
         if (next === current) return prev;
         return {
           ...prev,
-          [pageId]: next,
+          byPage: {
+            ...prev.byPage,
+            [pageId]: next,
+          },
         };
       });
     },
@@ -538,13 +544,13 @@ export function useWorkHistory() {
     [updatePageEntry]
   );
 
-  const resetAllPages = useCallback(() => {
+  const resetAllPages = useCallback((boardKey = 'local') => {
     gestureBasesRef.current = {};
-    setHistoriesByPage({});
+    setBoardState({ boardKey, byPage: {} });
   }, []);
 
   const replaceAllPageSnapshots = useCallback(
-    (snapshotsByPage: Record<string, WorkSnapshot>) => {
+    (snapshotsByPage: Record<string, WorkSnapshot>, boardKey = 'local') => {
       gestureBasesRef.current = {};
       const next: Record<string, PageHistoryEntry> = {};
       for (const [pageId, snapshot] of Object.entries(snapshotsByPage)) {
@@ -554,7 +560,7 @@ export function useWorkHistory() {
           future: [],
         };
       }
-      setHistoriesByPage(next);
+      setBoardState({ boardKey, byPage: next });
     },
     []
   );
@@ -706,6 +712,7 @@ export function useWorkHistory() {
   );
 
   return {
+    historyBoardKey,
     historiesByPage,
     getPageSnapshot,
     canUndoPage,
