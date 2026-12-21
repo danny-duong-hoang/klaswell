@@ -1579,7 +1579,7 @@ textarea {
 .worksheet-text-input.is-wrap-enabled {
   white-space: pre-wrap;
   overflow-wrap: break-word;
-  word-break: break-word;
+  word-break: normal;
 }
 
 .text-autogrow-wrap {

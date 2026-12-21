@@ -2082,11 +2082,11 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
         <div
           className="worksheet-text-layer"
           style={{
-            width: 0,
-            height: 0,
+            width: `${naturalWidth}px`,
+            height: `${naturalHeight}px`,
             transform: `scale(${scale})`,
             transformOrigin: '0 0',
-            pointerEvents: isTextTool(activeTool) ? 'auto' : 'none',
+            pointerEvents: 'none',
           }}
         >
           {texts.map((item) => {
@@ -2114,6 +2114,7 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
                     maxWidth: `${item.boxWidth}px`,
                   }
                 : {
+                    width: 'max-content',
                     maxWidth: `${autoMaxWidth}px`,
                   };
 
@@ -2150,6 +2151,7 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
                 style={{
                   left: `${item.x}px`,
                   top: `${item.y}px`,
+                  pointerEvents: isTextTool(activeTool) ? 'auto' : 'none',
                 }}
                 onPointerDown={(e) => handleTextBoxPointerDown(e, item)}
                 onPointerMove={handleTextBoxPointerMove}
