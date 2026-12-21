@@ -18,6 +18,12 @@ import {
   getAnnotationTargetKey,
   getDocumentTargetText,
 } from './readingTextLogic';
+import {
+  buildCanvasFont,
+  computeAutoMaxTextBoxWidth,
+  getAlignedTextX,
+  wrapTextToWidth,
+} from './textLayout';
 
 export type LockedAxis = 'x' | 'y';
 
@@ -256,16 +262,27 @@ export function drawStampsToCanvas(
  */
 export function drawTextItemsToCanvas(
   ctx: CanvasRenderingContext2D,
-  texts: TextItem[]
+  texts: TextItem[],
+  naturalWidth?: number
 ): void {
   for (const item of texts) {
     const trimmedCheck = item.text.trim();
     if (!trimmedCheck) continue;
 
     ctx.save();
-    ctx.font = `${WORKSHEET_FONT_WEIGHT} ${item.fontSize}px ${WORKSHEET_FONT_FAMILY}`;
+    ctx.font = buildCanvasFont(
+      item.fontSize,
+      WORKSHEET_FONT_WEIGHT,
+      WORKSHEET_FONT_FAMILY,
+      !item.isLetterBox && item.italic
+    );
     ctx.fillStyle = item.color;
-    ctx.textAlign = item.isLetterBox ? 'center' : 'left';
+    const align = item.isLetterBox
+      ? 'center'
+      : item.boxWidth != null
+        ? (item.align ?? 'left')
+        : 'left';
+    ctx.textAlign = align;
     ctx.textBaseline = 'alphabetic';
 
     const lineHeightPx = item.fontSize * WORKSHEET_LINE_HEIGHT;
@@ -274,10 +291,42 @@ export function drawTextItemsToCanvas(
     const descent = metrics.fontBoundingBoxDescent ?? item.fontSize * 0.2;
     const halfLeading = (lineHeightPx - (ascent + descent)) / 2;
 
-    const lines = item.text.split('\n');
+    const wrapWidth = item.isLetterBox
+      ? Number.POSITIVE_INFINITY
+      : item.boxWidth != null
+        ? item.boxWidth
+        : naturalWidth
+          ? computeAutoMaxTextBoxWidth(item.x, naturalWidth)
+          : Number.POSITIVE_INFINITY;
+
+    const lines = Number.isFinite(wrapWidth)
+      ? wrapTextToWidth(item.text, wrapWidth, (s) => ctx.measureText(s).width)
+      : item.text.split('\n');
+
+    const drawX = item.isLetterBox
+      ? item.x
+      : getAlignedTextX(item.x, item.boxWidth, align);
+
     lines.forEach((line, index) => {
       const baselineY = item.y + index * lineHeightPx + halfLeading + ascent;
-      ctx.fillText(line, item.x, baselineY);
+      ctx.fillText(line, drawX, baselineY);
+
+      if (!item.isLetterBox && item.underline && line.length > 0) {
+        const lineW = ctx.measureText(line).width;
+        const startX =
+          align === 'center'
+            ? drawX - lineW / 2
+            : align === 'right'
+              ? drawX - lineW
+              : drawX;
+        const underlineY = baselineY + Math.max(2, item.fontSize * 0.14);
+        ctx.strokeStyle = item.color;
+        ctx.lineWidth = Math.max(1.5, item.fontSize * 0.075);
+        ctx.beginPath();
+        ctx.moveTo(startX, underlineY);
+        ctx.lineTo(startX + lineW, underlineY);
+        ctx.stroke();
+      }
     });
 
     ctx.restore();
@@ -368,7 +417,7 @@ export function renderCompositePageCanvas(
 
   // 5. Student text items & single-letter boxes
   const nonEmptyTexts = snapshot.texts.filter((t) => t.text.trim().length > 0);
-  drawTextItemsToCanvas(exportCtx, nonEmptyTexts);
+  drawTextItemsToCanvas(exportCtx, nonEmptyTexts, naturalWidth);
 
   // 6. Pin Note markers on raster PDF / image
   const pinNotes = snapshot.pinNotes ?? [];

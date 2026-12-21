@@ -1562,10 +1562,24 @@ textarea {
   background: transparent;
 }
 
+.worksheet-text-item.has-fixed-width.is-selected,
+.worksheet-text-item.has-fixed-width.is-editing {
+  outline: 1.5px dashed #2563eb;
+  outline-offset: 2px;
+}
+
 .worksheet-text-display {
   white-space: pre;
   padding: 0;
   margin: 0;
+}
+
+.worksheet-text-display.is-wrap-enabled,
+.text-autogrow-mirror.is-wrap-enabled,
+.worksheet-text-input.is-wrap-enabled {
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: break-word;
 }
 
 .text-autogrow-wrap {
@@ -1574,12 +1588,21 @@ textarea {
   min-width: 110px;
 }
 
+.text-autogrow-wrap.is-wrap-enabled {
+  box-sizing: border-box;
+}
+
+.worksheet-text-item.has-fixed-width .text-autogrow-wrap {
+  min-width: 0;
+}
+
 .text-autogrow-mirror {
   visibility: hidden;
   white-space: pre;
   grid-area: 1 / 1 / 2 / 2;
   padding: 0;
   margin: 0;
+  box-sizing: border-box;
 }
 
 .worksheet-text-input {
@@ -1588,6 +1611,7 @@ textarea {
   height: 100%;
   padding: 0;
   margin: 0;
+  box-sizing: border-box;
   border: none;
   outline: 2.5px solid #2563eb;
   outline-offset: 3px;
@@ -1596,6 +1620,51 @@ textarea {
   resize: none;
   overflow: hidden;
   white-space: pre;
+}
+
+/* Right-edge horizontal resize handle on selected/editing text boxes */
+.text-resize-handle {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: ew-resize;
+  z-index: 10;
+  touch-action: none;
+}
+
+.text-resize-pill {
+  display: block;
+  width: 6px;
+  height: 22px;
+  border-radius: 999px;
+  background: #2563eb;
+  border: 1.5px solid #ffffff;
+  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.45);
+  transition: transform 0.12s ease, background-color 0.12s ease;
+}
+
+.text-resize-handle:hover .text-resize-pill,
+.text-resize-handle.is-dragging .text-resize-pill {
+  background: #1d4ed8;
+}
+
+.text-resize-width-badge {
+  position: absolute;
+  bottom: -24px;
+  left: 50%;
+  transform-origin: top center;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: #0f172a;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.3);
 }
 
 /* Floating Text Item Control Pill (Inverse-scaled so buttons stay crisp at any zoom) */
@@ -1612,6 +1681,26 @@ textarea {
   box-shadow: 0 4px 12px rgba(15, 23, 42, 0.28);
   white-space: nowrap;
   z-index: 12;
+}
+
+.text-item-toolbar.is-multiline-toolbar {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 5px 7px;
+}
+
+.text-toolbar-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.text-toolbar-sep {
+  width: 1px;
+  height: 16px;
+  background: rgba(255, 255, 255, 0.18);
+  margin: 0 2px;
 }
 
 .text-item-toolbar.place-above {
@@ -1639,8 +1728,21 @@ textarea {
   cursor: pointer;
 }
 
+.text-mini-btn.is-icon {
+  padding: 0 7px;
+}
+
+.text-mini-btn.is-active {
+  background: #2563eb;
+  color: #ffffff;
+}
+
 .text-mini-btn:hover {
   background: #475569;
+}
+
+.text-mini-btn.is-active:hover {
+  background: #1d4ed8;
 }
 
 .text-mini-btn.primary {

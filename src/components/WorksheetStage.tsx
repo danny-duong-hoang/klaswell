@@ -5,7 +5,20 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { Check, Pencil, Pin, StickyNote, Trash2, X } from 'lucide-react';
+import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
+  Check,
+  Italic,
+  Pencil,
+  Pin,
+  StickyNote,
+  Trash2,
+  Underline,
+  WrapText,
+  X,
+} from 'lucide-react';
 import {
   HIGHLIGHTER_OPACITY,
   WORKSHEET_FONT_FAMILY,
@@ -22,6 +35,7 @@ import type {
   StampItem,
   StampKind,
   StrokeItem,
+  TextAlign,
   TextItem,
   ToolType,
   WorkSnapshot,
@@ -36,6 +50,11 @@ import {
   renderStrokesLayer,
   type LockedAxis,
 } from '../utils/canvasRender';
+import {
+  MIN_TEXT_BOX_WIDTH,
+  clampTextBoxWidth,
+  computeAutoMaxTextBoxWidth,
+} from '../utils/textLayout';
 
 export type SelectedEntity =
   | { kind: 'text'; id: string }
@@ -99,8 +118,17 @@ interface DragTextState {
   startClientY: number;
   initialX: number;
   initialY: number;
+  boxWidth?: number;
   hasMoved: boolean;
   wasAlreadySelected: boolean;
+}
+
+interface ResizeTextState {
+  id: string;
+  pointerId: number;
+  startClientX: number;
+  initialWidth: number;
+  x: number;
 }
 
 interface DragLineState {
@@ -265,6 +293,12 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
 
   // Dragging existing vector objects & panning
   const dragTextRef = useRef<DragTextState | null>(null);
+  const resizeTextRef = useRef<ResizeTextState | null>(null);
+  const textBoxElemRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const [resizingTextWidth, setResizingTextWidth] = useState<{
+    id: string;
+    width: number;
+  } | null>(null);
   const dragLineRef = useRef<DragLineState | null>(null);
   const dragStampRef = useRef<DragStampState | null>(null);
   const dragPinRef = useRef<DragPinState | null>(null);
@@ -1288,6 +1322,7 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
       startClientY: e.clientY,
       initialX: item.x,
       initialY: item.y,
+      boxWidth: item.boxWidth,
       hasMoved: false,
       wasAlreadySelected,
     };
@@ -1308,12 +1343,17 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
     const dxNat = dxClient / scale;
     const dyNat = dyClient / scale;
 
+    const maxXBound =
+      drag.boxWidth != null
+        ? Math.max(24, naturalWidth - drag.boxWidth - 8)
+        : naturalWidth - 8;
+
     const clamped = clampPointToWorksheet(
       {
         x: drag.initialX + dxNat,
         y: drag.initialY + dyNat,
       },
-      naturalWidth - 8,
+      maxXBound,
       naturalHeight - 12
     );
 
@@ -1343,19 +1383,174 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
     }
   };
 
+  const minTextBoxWidthNat = Math.max(
+    MIN_TEXT_BOX_WIDTH,
+    Math.round(toNaturalSize(72, naturalWidth, naturalHeight))
+  );
+
   const changeTextItemSize = (item: TextItem, deltaLogical: number) => {
     const deltaNat =
       toNaturalSize(Math.abs(deltaLogical), naturalWidth, naturalHeight) *
       Math.sign(deltaLogical);
     const minNat = toNaturalSize(12, naturalWidth, naturalHeight);
     const maxNat = toNaturalSize(84, naturalWidth, naturalHeight);
-    onCommitTextChange(item.id, (prev) => ({
+    const updater = (prev: TextItem): TextItem => ({
       ...prev,
       fontSize: Math.max(
         minNat,
         Math.min(maxNat, Math.round((prev.fontSize + deltaNat) * 10) / 10)
       ),
+    });
+    if (editingTextId === item.id) {
+      onUpdateTextLive(item.id, updater);
+    } else {
+      onCommitTextChange(item.id, updater);
+    }
+  };
+
+  const resolveMeasuredBoxWidth = (item: TextItem): number => {
+    if (item.boxWidth != null) return item.boxWidth;
+    const elWidth = textBoxElemRefs.current[item.id]?.offsetWidth ?? 0;
+    const defaultMin = Math.max(
+      minTextBoxWidthNat,
+      Math.round(toNaturalSize(220, naturalWidth, naturalHeight))
+    );
+    return clampTextBoxWidth(
+      Math.max(defaultMin, Math.round(elWidth + 16)),
+      item.x,
+      naturalWidth,
+      minTextBoxWidthNat
+    );
+  };
+
+  const mutateTextFormatting = (
+    item: TextItem,
+    isEditing: boolean,
+    updater: (prev: TextItem) => TextItem
+  ) => {
+    if (isEditing) {
+      onUpdateTextLive(item.id, updater);
+    } else {
+      onCommitTextChange(item.id, updater);
+    }
+  };
+
+  const handleToggleTextItalic = (item: TextItem, isEditing: boolean) => {
+    mutateTextFormatting(item, isEditing, (prev) => ({
+      ...prev,
+      italic: !prev.italic,
     }));
+  };
+
+  const handleToggleTextUnderline = (item: TextItem, isEditing: boolean) => {
+    mutateTextFormatting(item, isEditing, (prev) => ({
+      ...prev,
+      underline: !prev.underline,
+    }));
+  };
+
+  const handleChangeTextAlign = (
+    item: TextItem,
+    isEditing: boolean,
+    nextAlign: TextAlign
+  ) => {
+    const resolvedWidth =
+      nextAlign !== 'left' && item.boxWidth == null
+        ? resolveMeasuredBoxWidth(item)
+        : item.boxWidth;
+    mutateTextFormatting(item, isEditing, (prev) => ({
+      ...prev,
+      align: nextAlign,
+      boxWidth:
+        nextAlign !== 'left' && prev.boxWidth == null
+          ? resolvedWidth
+          : prev.boxWidth,
+    }));
+  };
+
+  const handleToggleTextWrap = (item: TextItem, isEditing: boolean) => {
+    if (item.boxWidth != null) {
+      mutateTextFormatting(item, isEditing, (prev) => ({
+        ...prev,
+        boxWidth: undefined,
+        align: 'left',
+      }));
+    } else {
+      const targetWidth = resolveMeasuredBoxWidth(item);
+      mutateTextFormatting(item, isEditing, (prev) => ({
+        ...prev,
+        boxWidth: targetWidth,
+      }));
+    }
+  };
+
+  const handleTextResizePointerDown = (
+    e: React.PointerEvent<HTMLDivElement>,
+    item: TextItem,
+    isEditing: boolean
+  ) => {
+    e.stopPropagation();
+    e.preventDefault();
+    onFocusPane?.();
+
+    const elWidth = textBoxElemRefs.current[item.id]?.offsetWidth ?? 160;
+    const initialWidth =
+      item.boxWidth ??
+      clampTextBoxWidth(
+        Math.max(minTextBoxWidthNat, Math.round(elWidth)),
+        item.x,
+        naturalWidth,
+        minTextBoxWidthNat
+      );
+
+    if (!isEditing) {
+      onBeginGesture();
+    }
+    e.currentTarget.setPointerCapture(e.pointerId);
+    resizeTextRef.current = {
+      id: item.id,
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      initialWidth,
+      x: item.x,
+    };
+    setResizingTextWidth({ id: item.id, width: initialWidth });
+  };
+
+  const handleTextResizePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const resize = resizeTextRef.current;
+    if (!resize || resize.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    e.preventDefault();
+    const dxNat = (e.clientX - resize.startClientX) / scale;
+    const nextWidth = clampTextBoxWidth(
+      resize.initialWidth + dxNat,
+      resize.x,
+      naturalWidth,
+      minTextBoxWidthNat
+    );
+    setResizingTextWidth({ id: resize.id, width: nextWidth });
+    onUpdateTextLive(resize.id, (prev) => ({
+      ...prev,
+      boxWidth: nextWidth,
+    }));
+  };
+
+  const handleTextResizePointerUp = (
+    e: React.PointerEvent<HTMLDivElement>,
+    isEditing: boolean
+  ) => {
+    const resize = resizeTextRef.current;
+    if (!resize || resize.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    resizeTextRef.current = null;
+    setResizingTextWidth(null);
+    if (!isEditing) {
+      onFlushPendingGesture();
+    }
   };
 
   const cursorDiameterCss = Math.max(6, naturalBrushWidth * scale);
@@ -1901,10 +2096,26 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
               selectedEntity?.kind === 'text' &&
               selectedEntity.id === item.id;
             const showToolbar = isTextTool(activeTool) && (isSelected || isEditing);
-            const placeToolbarBelow = item.y * scale < 52;
+            const placeToolbarBelow = item.y * scale < (item.isLetterBox ? 52 : 96);
             const lineHeightPx = item.fontSize * WORKSHEET_LINE_HEIGHT;
-            const displayDraft = isEditing ? editingDraftText : item.text;
-            const linesOfText = (displayDraft || ' ').split('\n');
+            const autoMaxWidth = computeAutoMaxTextBoxWidth(item.x, naturalWidth);
+            const hasFixedWidth = !item.isLetterBox && item.boxWidth != null;
+            const textAlign: TextAlign = hasFixedWidth
+              ? (item.align ?? 'left')
+              : 'left';
+            const fontStyleCss = !item.isLetterBox && item.italic ? 'italic' : 'normal';
+            const textDecorationCss =
+              !item.isLetterBox && item.underline ? 'underline' : 'none';
+            const textBoxStyle: React.CSSProperties = item.isLetterBox
+              ? {}
+              : hasFixedWidth
+                ? {
+                    width: `${item.boxWidth}px`,
+                    maxWidth: `${item.boxWidth}px`,
+                  }
+                : {
+                    maxWidth: `${autoMaxWidth}px`,
+                  };
 
             const commitAndCloseEditor = () => {
               const finalRaw = textareaRef.current
@@ -1930,9 +2141,11 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
                 key={item.id}
                 className={`worksheet-text-item ${
                   item.isLetterBox ? 'is-letter-box' : ''
-                } ${isSelected ? 'is-selected' : ''} ${
-                  isEditing ? 'is-editing' : ''
-                } ${isTextTool(activeTool) ? 'in-text-mode' : ''}`}
+                } ${hasFixedWidth ? 'has-fixed-width' : ''} ${
+                  isSelected ? 'is-selected' : ''
+                } ${isEditing ? 'is-editing' : ''} ${
+                  isTextTool(activeTool) ? 'in-text-mode' : ''
+                }`}
                 data-testid={`text-item-${item.id}`}
                 style={{
                   left: `${item.x}px`,
@@ -1953,8 +2166,8 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
                 {showToolbar && (
                   <div
                     className={`text-item-toolbar ${
-                      placeToolbarBelow ? 'place-below' : 'place-above'
-                    }`}
+                      !item.isLetterBox ? 'is-multiline-toolbar' : ''
+                    } ${placeToolbarBelow ? 'place-below' : 'place-above'}`}
                     style={{
                       transform: `scale(${1 / scale})`,
                       transformOrigin: placeToolbarBelow
@@ -1963,73 +2176,241 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
                     }}
                     onPointerDown={(e) => e.stopPropagation()}
                   >
-                    {isEditing ? (
+                    {!item.isLetterBox && (
+                      <div className="text-toolbar-row">
+                        <button
+                          type="button"
+                          className={`text-mini-btn is-icon ${
+                            item.italic ? 'is-active' : ''
+                          }`}
+                          data-testid="btn-text-italic"
+                          title="In nghiêng (Ctrl+I)"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => handleToggleTextItalic(item, isEditing)}
+                        >
+                          <Italic size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className={`text-mini-btn is-icon ${
+                            item.underline ? 'is-active' : ''
+                          }`}
+                          data-testid="btn-text-underline"
+                          title="Gạch chân (Ctrl+U)"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => handleToggleTextUnderline(item, isEditing)}
+                        >
+                          <Underline size={13} />
+                        </button>
+                        <span className="text-toolbar-sep" aria-hidden="true" />
+                        <button
+                          type="button"
+                          className={`text-mini-btn is-icon ${
+                            textAlign === 'left' ? 'is-active' : ''
+                          }`}
+                          data-testid="btn-text-align-left"
+                          title="Căn trái"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() =>
+                            handleChangeTextAlign(item, isEditing, 'left')
+                          }
+                        >
+                          <AlignLeft size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className={`text-mini-btn is-icon ${
+                            textAlign === 'center' ? 'is-active' : ''
+                          }`}
+                          data-testid="btn-text-align-center"
+                          title="Căn giữa"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() =>
+                            handleChangeTextAlign(item, isEditing, 'center')
+                          }
+                        >
+                          <AlignCenter size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className={`text-mini-btn is-icon ${
+                            textAlign === 'right' ? 'is-active' : ''
+                          }`}
+                          data-testid="btn-text-align-right"
+                          title="Căn phải"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() =>
+                            handleChangeTextAlign(item, isEditing, 'right')
+                          }
+                        >
+                          <AlignRight size={13} />
+                        </button>
+                        <span className="text-toolbar-sep" aria-hidden="true" />
+                        <button
+                          type="button"
+                          className={`text-mini-btn ${
+                            hasFixedWidth ? 'is-active' : ''
+                          }`}
+                          data-testid="btn-text-wrap-toggle"
+                          title={
+                            hasFixedWidth
+                              ? 'Đang cố định khung wrap — bấm để chuyển về tự do'
+                              : 'Cố định khung & xuống dòng theo bề rộng'
+                          }
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => handleToggleTextWrap(item, isEditing)}
+                        >
+                          <WrapText size={13} />
+                          <span>
+                            {hasFixedWidth
+                              ? `${Math.round(item.boxWidth ?? 0)}px`
+                              : 'Wrap'}
+                          </span>
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="text-toolbar-row">
+                      {isEditing ? (
+                        <button
+                          type="button"
+                          className="text-mini-btn primary"
+                          data-testid="btn-text-done"
+                          title="Finish writing"
+                          onClick={commitAndCloseEditor}
+                        >
+                          <Check size={14} />
+                          <span>Done</span>
+                        </button>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            className="text-mini-btn"
+                            data-testid="btn-text-edit"
+                            title="Edit text"
+                            onClick={() => onEditTextId(item.id)}
+                          >
+                            <Pencil size={13} />
+                            <span>Edit</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="text-mini-btn"
+                            title="Smaller text"
+                            onClick={() => changeTextItemSize(item, -4)}
+                          >
+                            A-
+                          </button>
+                          <button
+                            type="button"
+                            className="text-mini-btn"
+                            title="Larger text"
+                            onClick={() => changeTextItemSize(item, 4)}
+                          >
+                            A+
+                          </button>
+                        </>
+                      )}
+                      {isEditing && !item.isLetterBox && (
+                        <>
+                          <button
+                            type="button"
+                            className="text-mini-btn"
+                            title="Smaller text"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => changeTextItemSize(item, -4)}
+                          >
+                            A-
+                          </button>
+                          <button
+                            type="button"
+                            className="text-mini-btn"
+                            title="Larger text"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => changeTextItemSize(item, 4)}
+                          >
+                            A+
+                          </button>
+                        </>
+                      )}
                       <button
                         type="button"
-                        className="text-mini-btn primary"
-                        title="Finish writing"
-                        onClick={commitAndCloseEditor}
+                        className="text-mini-btn danger"
+                        title="Delete text"
+                        onClick={() => {
+                          onEditTextId(null);
+                          onSelectEntity(null);
+                          onDeleteText(item.id);
+                        }}
                       >
-                        <Check size={14} />
-                        <span>Done</span>
+                        <Trash2 size={13} />
+                        <span>Delete</span>
                       </button>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          className="text-mini-btn"
-                          title="Edit text"
-                          onClick={() => onEditTextId(item.id)}
-                        >
-                          <Pencil size={13} />
-                          <span>Edit</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="text-mini-btn"
-                          title="Smaller text"
-                          onClick={() => changeTextItemSize(item, -4)}
-                        >
-                          A-
-                        </button>
-                        <button
-                          type="button"
-                          className="text-mini-btn"
-                          title="Larger text"
-                          onClick={() => changeTextItemSize(item, 4)}
-                        >
-                          A+
-                        </button>
-                      </>
-                    )}
-                    <button
-                      type="button"
-                      className="text-mini-btn danger"
-                      title="Delete text"
-                      onClick={() => {
-                        onEditTextId(null);
-                        onSelectEntity(null);
-                        onDeleteText(item.id);
+                    </div>
+                  </div>
+                )}
+
+                {!item.isLetterBox && showToolbar && (
+                  <div
+                    className={`text-resize-handle ${
+                      resizingTextWidth?.id === item.id ? 'is-dragging' : ''
+                    }`}
+                    data-testid={`text-resize-handle-${item.id}`}
+                    title="Kéo trái/phải để chỉnh bề rộng khung chữ (tự xuống dòng)"
+                    style={{
+                      width: `${Math.max(8, Math.round(10 / scale))}px`,
+                      right: `-${Math.max(5, Math.round(6 / scale))}px`,
+                    }}
+                    onPointerDown={(e) =>
+                      handleTextResizePointerDown(e, item, isEditing)
+                    }
+                    onPointerMove={handleTextResizePointerMove}
+                    onPointerUp={(e) => handleTextResizePointerUp(e, isEditing)}
+                    onPointerCancel={(e) =>
+                      handleTextResizePointerUp(e, isEditing)
+                    }
+                  >
+                    <span
+                      className="text-resize-pill"
+                      style={{
+                        transform: `scale(${1 / scale})`,
                       }}
-                    >
-                      <Trash2 size={13} />
-                      <span>Delete</span>
-                    </button>
+                    />
+                    {resizingTextWidth?.id === item.id && (
+                      <span
+                        className="text-resize-width-badge"
+                        style={{
+                          transform: `scale(${1 / scale})`,
+                        }}
+                      >
+                        {resizingTextWidth.width}px
+                      </span>
+                    )}
                   </div>
                 )}
 
                 {isEditing ? (
                   <div
+                    ref={(el) => {
+                      textBoxElemRefs.current[item.id] = el;
+                    }}
                     className={`text-autogrow-wrap ${
-                      item.isLetterBox ? 'is-letter-box-wrap' : ''
+                      item.isLetterBox ? 'is-letter-box-wrap' : 'is-wrap-enabled'
                     }`}
+                    style={textBoxStyle}
                   >
                     <span
-                      className="text-autogrow-mirror"
+                      className={`text-autogrow-mirror ${
+                        !item.isLetterBox ? 'is-wrap-enabled' : ''
+                      }`}
                       aria-hidden="true"
                       style={{
                         fontFamily: WORKSHEET_FONT_FAMILY,
                         fontWeight: WORKSHEET_FONT_WEIGHT,
+                        fontStyle: fontStyleCss,
+                        textDecoration: textDecorationCss,
+                        textAlign,
                         fontSize: `${item.fontSize}px`,
                         lineHeight: `${lineHeightPx}px`,
                       }}
@@ -2041,14 +2422,17 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
                       ref={textareaRef}
                       value={editingDraftText}
                       placeholder={item.isLetterBox ? 'A' : 'Type here'}
-                      rows={item.isLetterBox ? 1 : Math.max(1, linesOfText.length)}
+                      rows={1}
                       className={`worksheet-text-input ${
-                        item.isLetterBox ? 'is-letter-input' : ''
+                        item.isLetterBox ? 'is-letter-input' : 'is-wrap-enabled'
                       }`}
                       data-testid="active-text-input"
                       style={{
                         fontFamily: WORKSHEET_FONT_FAMILY,
                         fontWeight: WORKSHEET_FONT_WEIGHT,
+                        fontStyle: fontStyleCss,
+                        textDecoration: textDecorationCss,
+                        textAlign,
                         fontSize: `${item.fontSize}px`,
                         lineHeight: `${lineHeightPx}px`,
                         color: item.color,
@@ -2112,6 +2496,23 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
                         ) {
                           return;
                         }
+                        if (
+                          !item.isLetterBox &&
+                          (e.ctrlKey || e.metaKey) &&
+                          !e.altKey
+                        ) {
+                          const lower = e.key.toLowerCase();
+                          if (lower === 'i') {
+                            e.preventDefault();
+                            handleToggleTextItalic(item, true);
+                            return;
+                          }
+                          if (lower === 'u') {
+                            e.preventDefault();
+                            handleToggleTextUnderline(item, true);
+                            return;
+                          }
+                        }
                         if (e.key === 'Enter' && !e.shiftKey) {
                           e.preventDefault();
                           commitAndCloseEditor();
@@ -2124,13 +2525,22 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
                   </div>
                 ) : (
                   <div
-                    className="worksheet-text-display"
+                    ref={(el) => {
+                      textBoxElemRefs.current[item.id] = el;
+                    }}
+                    className={`worksheet-text-display ${
+                      !item.isLetterBox ? 'is-wrap-enabled' : ''
+                    }`}
                     style={{
                       fontFamily: WORKSHEET_FONT_FAMILY,
                       fontWeight: WORKSHEET_FONT_WEIGHT,
+                      fontStyle: fontStyleCss,
+                      textDecoration: textDecorationCss,
+                      textAlign,
                       fontSize: `${item.fontSize}px`,
                       lineHeight: `${lineHeightPx}px`,
                       color: item.color,
+                      ...textBoxStyle,
                     }}
                   >
                     {item.text}

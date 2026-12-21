@@ -234,7 +234,11 @@ function snapshotsEqual(a: WorkSnapshot, b: WorkSnapshot): boolean {
       ta.text !== tb.text ||
       ta.fontSize !== tb.fontSize ||
       ta.color !== tb.color ||
-      Boolean(ta.isLetterBox) !== Boolean(tb.isLetterBox)
+      Boolean(ta.isLetterBox) !== Boolean(tb.isLetterBox) ||
+      (ta.boxWidth ?? null) !== (tb.boxWidth ?? null) ||
+      (ta.align ?? 'left') !== (tb.align ?? 'left') ||
+      Boolean(ta.italic) !== Boolean(tb.italic) ||
+      Boolean(ta.underline) !== Boolean(tb.underline)
     ) {
       return false;
     }

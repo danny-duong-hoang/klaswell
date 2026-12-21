@@ -91,6 +91,8 @@ export interface StampItem {
   strokeWidth: number;
 }
 
+export type TextAlign = 'left' | 'center' | 'right';
+
 export interface TextItem {
   id: string;
   /** Left anchor X (or center X if isLetterBox) in natural worksheet image pixels */
@@ -104,6 +106,14 @@ export interface TextItem {
   color: string;
   /** Single uppercase letter mode for small square answer boxes (Listening Part 3) */
   isLetterBox?: boolean;
+  /** Fixed wrap box width in natural worksheet pixels; omitted = auto-grow up to right page edge */
+  boxWidth?: number;
+  /** Horizontal alignment inside fixed boxWidth */
+  align?: TextAlign;
+  /** Italic formatting */
+  italic?: boolean;
+  /** Underline formatting */
+  underline?: boolean;
 }
 
 export type TextAnnotationKind = 'highlight' | 'underline' | 'vocab';
