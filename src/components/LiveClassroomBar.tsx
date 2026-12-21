@@ -3,6 +3,7 @@ import {
   BookLock,
   Check,
   CheckCircle2,
+  Columns2,
   Copy,
   Eye,
   EyeOff,
@@ -15,11 +16,13 @@ import {
   Trash2,
   Unlock,
   UploadCloud,
+  UserCheck,
   Users,
   Volume2,
 } from 'lucide-react';
 import type { LiveRole, ParticipantInfo, RoomControls } from '../types';
 import type { ConnectionStatus } from '../hooks/useClassroom';
+import { getPeerDisplayLabel } from '../utils/peerClassroomLogic';
 
 interface LiveClassroomBarProps {
   roomCode: string;
@@ -43,6 +46,12 @@ interface LiveClassroomBarProps {
   onToggleLockDrawing: () => void;
   onTogglePageLock: () => void;
   onOpenPageScopeModal?: () => void;
+  onOpenPeerViewModal?: () => void;
+  onOpenPeerGradingModal?: () => void;
+  studentViewedBoardKey?: string;
+  studentCompareWithPeer?: boolean;
+  onSelectStudentViewedBoardKey?: (boardKey: string) => void;
+  onToggleStudentCompareWithPeer?: () => void;
   onToggleFollowTeacher: () => void;
   onToggleSyncAudio: () => void;
   onToggleSpotlight: (boardKey: string | null) => void;
@@ -76,6 +85,12 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
   onToggleLockDrawing,
   onTogglePageLock,
   onOpenPageScopeModal,
+  onOpenPeerViewModal,
+  onOpenPeerGradingModal,
+  studentViewedBoardKey = 'self',
+  studentCompareWithPeer = false,
+  onSelectStudentViewedBoardKey,
+  onToggleStudentCompareWithPeer,
   onToggleFollowTeacher,
   onToggleSyncAudio,
   onToggleSpotlight,
@@ -208,6 +223,40 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
                   {Array.isArray(controls.allowedPageIds)
                     ? `Trang HS: ${visiblePagesCount}/${totalPagesCount}`
                     : 'Trang HS: Tất cả'}
+                </span>
+              </button>
+            )}
+
+            {controls.collaborationMode === 'individual' && onOpenPeerViewModal && (
+              <button
+                type="button"
+                className={`live-chip-btn ${
+                  controls.peerViewEnabled ? 'is-active' : ''
+                }`}
+                data-testid="btn-live-peer-view"
+                onClick={onOpenPeerViewModal}
+                title="Cho phép học sinh xem và so sánh bài của các bạn khác"
+              >
+                <Eye size={14} />
+                <span>
+                  {controls.peerViewEnabled ? 'Đang mở Xem bài' : 'Xem bài bạn'}
+                </span>
+              </button>
+            )}
+
+            {controls.collaborationMode === 'individual' && onOpenPeerGradingModal && (
+              <button
+                type="button"
+                className={`live-chip-btn ${
+                  controls.peerGradingEnabled ? 'is-warning' : ''
+                }`}
+                data-testid="btn-live-peer-grading"
+                onClick={onOpenPeerGradingModal}
+                title="Ghép cặp học sinh chấm điểm chéo 1-1 cho nhau"
+              >
+                <UserCheck size={14} />
+                <span>
+                  {controls.peerGradingEnabled ? 'Đang Chấm chéo' : 'Chấm chéo'}
                 </span>
               </button>
             )}
@@ -392,6 +441,108 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
           </div>
         </div>
       )}
+
+      {/* Student Peer View / Peer Grading Switcher Row */}
+      {role === 'student' &&
+        controls.collaborationMode === 'individual' &&
+        !controls.spotlightBoardKey &&
+        (controls.peerGradingEnabled || controls.peerViewEnabled) &&
+        onSelectStudentViewedBoardKey && (
+          <div
+            className="live-student-peer-row"
+            data-testid="student-peer-roster"
+          >
+            <button
+              type="button"
+              className={`roster-chip ${
+                studentViewedBoardKey === 'self' ? 'is-selected' : ''
+              }`}
+              data-testid="btn-student-view-self"
+              onClick={() => onSelectStudentViewedBoardKey('self')}
+            >
+              <span>Bài của tôi</span>
+            </button>
+
+            {controls.peerGradingEnabled ? (
+              (() => {
+                const assignedId =
+                  controls.peerGradingAssignments?.[selfParticipantId] ?? null;
+                if (!assignedId) {
+                  return (
+                    <span className="live-roster-empty">
+                      Chờ giáo viên phân công bài chấm chéo cho bạn...
+                    </span>
+                  );
+                }
+                const targetLabel = getPeerDisplayLabel(
+                  assignedId,
+                  students,
+                  Boolean(controls.peerGradingAnonymous),
+                  'student'
+                );
+                return (
+                  <button
+                    type="button"
+                    className={`roster-chip ${
+                      studentViewedBoardKey === assignedId ? 'is-selected' : ''
+                    }`}
+                    data-testid="btn-student-view-assigned-peer"
+                    onClick={() => onSelectStudentViewedBoardKey(assignedId)}
+                  >
+                    <UserCheck size={13} />
+                    <span>Chấm bài: {targetLabel}</span>
+                  </button>
+                );
+              })()
+            ) : (
+              <>
+                <span className="live-roster-label">Xem bài bạn:</span>
+                <div className="live-roster-chips">
+                  {students
+                    .filter((st) => st.id !== selfParticipantId)
+                    .map((st) => (
+                      <button
+                        key={st.id}
+                        type="button"
+                        className={`roster-chip ${
+                          studentViewedBoardKey === st.id ? 'is-selected' : ''
+                        } ${st.online ? 'is-online' : 'is-offline'}`}
+                        data-testid={`btn-student-peer-${st.id}`}
+                        onClick={() => onSelectStudentViewedBoardKey(st.id)}
+                      >
+                        <span
+                          className={`roster-dot ${
+                            st.online ? 'is-online' : 'is-offline'
+                          }`}
+                        />
+                        <span>{st.name}</span>
+                      </button>
+                    ))}
+                </div>
+
+                {studentViewedBoardKey !== 'self' &&
+                  onToggleStudentCompareWithPeer && (
+                    <button
+                      type="button"
+                      className={`live-chip-btn ${
+                        studentCompareWithPeer ? 'is-active' : ''
+                      }`}
+                      data-testid="btn-student-compare-split"
+                      onClick={onToggleStudentCompareWithPeer}
+                      title="Đặt bài của bạn ở cột trái và bài của bạn cùng lớp ở cột phải để đối chiếu"
+                    >
+                      <Columns2 size={14} />
+                      <span>
+                        {studentCompareWithPeer
+                          ? 'Đang so sánh 2 cột'
+                          : 'So sánh 2 cột'}
+                      </span>
+                    </button>
+                  )}
+              </>
+            )}
+          </div>
+        )}
 
       {/* Teacher Roster Row: switch between Teacher board & individual student boards */}
       {role === 'teacher' && (

@@ -101,6 +101,7 @@ interface WorksheetStageProps {
   onWheelZoomStep: (direction: 1 | -1) => void;
   onCanvasHoverChange?: (hovered: boolean) => void;
   isReadOnly?: boolean;
+  notesOnlyMode?: boolean;
   isLaserMode?: boolean;
   laserPointer?: LaserPointerState | null;
   onLaserMove?: (state: {
@@ -261,11 +262,19 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
   onWheelZoomStep,
   onCanvasHoverChange,
   isReadOnly = false,
+  notesOnlyMode = false,
   isLaserMode = false,
   laserPointer = null,
   onLaserMove,
 }) => {
-  const activeTool: ToolType = isReadOnly || isLaserMode ? 'pan' : requestedTool;
+  const activeTool: ToolType =
+    isReadOnly || isLaserMode
+      ? 'pan'
+      : notesOnlyMode
+        ? requestedTool === 'note'
+          ? 'note'
+          : 'pan'
+        : requestedTool;
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const frameRef = useRef<HTMLDivElement | null>(null);
   const displayCanvasRef = useRef<HTMLCanvasElement | null>(null);

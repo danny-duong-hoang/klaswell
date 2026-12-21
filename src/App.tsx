@@ -11,6 +11,7 @@ import {
   Radio,
   Settings2,
   SlidersHorizontal,
+  UserCheck,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -21,6 +22,8 @@ import { LiveClassroomBar } from './components/LiveClassroomBar';
 import { LiveClassroomModal } from './components/LiveClassroomModal';
 import { PageNavigationBar } from './components/PageNavigationBar';
 import { PageScopeModal } from './components/PageScopeModal';
+import { PeerGradingModal } from './components/PeerGradingModal';
+import { PeerViewModal } from './components/PeerViewModal';
 import { ReadingPageModal } from './components/ReadingPageModal';
 import { ReadingTextStage } from './components/ReadingTextStage';
 import { SettingsModal } from './components/SettingsModal';
@@ -49,6 +52,10 @@ import {
   filterVisiblePagesForRole,
   mapGlobalPageIndexToVisibleIndex,
 } from './utils/pageScopeLogic';
+import {
+  getPeerDisplayLabel,
+  getStudentPeerAccess,
+} from './utils/peerClassroomLogic';
 import type {
   AppSettings,
   AudioAsset,
@@ -190,6 +197,11 @@ export const App: React.FC = () => {
   });
   const [showLiveModal, setShowLiveModal] = useState<boolean>(false);
   const [showPageScopeModal, setShowPageScopeModal] = useState<boolean>(false);
+  const [showPeerViewModal, setShowPeerViewModal] = useState<boolean>(false);
+  const [showPeerGradingModal, setShowPeerGradingModal] = useState<boolean>(false);
+  const [studentViewedBoardKey, setStudentViewedBoardKey] = useState<string>('self');
+  const [studentCompareWithPeer, setStudentCompareWithPeer] = useState<boolean>(false);
+  const [peerBoardsRevision, setPeerBoardsRevision] = useState<number>(0);
   const [showReadingCreatorModal, setShowReadingCreatorModal] =
     useState<boolean>(false);
   const [editingReadingPage, setEditingReadingPage] =
@@ -475,7 +487,12 @@ export const App: React.FC = () => {
       }
     },
     onRemoteBoardUpdate: ({ boardKey, pageId, snapshot }) => {
-      if (boardKey !== activeBoardKeyRef.current) return;
+      if (boardKey !== activeBoardKeyRef.current) {
+        if (boardKey === studentViewedBoardKeyRef.current) {
+          setPeerBoardsRevision((v) => v + 1);
+        }
+        return;
+      }
       const normalized = normalizeWorkSnapshot(snapshot);
       const syncKey = `${boardKey}:${pageId}`;
       const hasPendingTimer = boardSyncTimersRef.current[syncKey] !== undefined;
@@ -518,6 +535,20 @@ export const App: React.FC = () => {
       }
       lastSyncedJsonRef.current = nextSyncedMap;
       replaceAllPageSnapshots(spotlightPages, boardKey);
+    },
+    onPeerBoardsLoaded: (peerBoards) => {
+      setPeerBoardsRevision((v) => v + 1);
+      const currKey = activeBoardKeyRef.current;
+      if (currKey !== 'local' && peerBoards[currKey]) {
+        clearAllBoardSyncTimers();
+        const nextSyncedMap: Record<string, string> = {};
+        for (const [pid, snap] of Object.entries(peerBoards[currKey])) {
+          const normalized = normalizeWorkSnapshot(snap);
+          nextSyncedMap[`${currKey}:${pid}`] = JSON.stringify(normalized);
+        }
+        lastSyncedJsonRef.current = nextSyncedMap;
+        replaceAllPageSnapshots(peerBoards[currKey], currKey);
+      }
     },
     onAssetsUpdated: (updatedRoom) => {
       if (teacherSessionRef.current?.role === 'student') {
@@ -745,6 +776,66 @@ export const App: React.FC = () => {
     liveControls.isSplitView,
   ]);
 
+  // Keep student peer view / peer grading selection valid as controls change
+  const studentViewedBoardKeyRef = useRef<string>('self');
+  studentViewedBoardKeyRef.current = studentViewedBoardKey;
+
+  useEffect(() => {
+    if (
+      !liveSession ||
+      liveSession.role !== 'student' ||
+      liveControls.collaborationMode === 'shared' ||
+      Boolean(liveControls.spotlightBoardKey)
+    ) {
+      setStudentCompareWithPeer(false);
+      setStudentViewedBoardKey('self');
+      return;
+    }
+
+    if (liveControls.peerGradingEnabled) {
+      setStudentCompareWithPeer(false);
+      const assignedTarget =
+        liveControls.peerGradingAssignments?.[liveSession.participantId] ?? null;
+      setStudentViewedBoardKey((prev) =>
+        prev === 'self' || prev === assignedTarget ? prev : 'self'
+      );
+      return;
+    }
+
+    if (!liveControls.peerViewEnabled) {
+      setStudentCompareWithPeer(false);
+      setStudentViewedBoardKey('self');
+    }
+  }, [
+    liveSession,
+    liveControls.collaborationMode,
+    liveControls.spotlightBoardKey,
+    liveControls.peerGradingEnabled,
+    liveControls.peerGradingAssignments,
+    liveControls.peerViewEnabled,
+  ]);
+
+  const ownStudentBoardKey =
+    liveSession?.role === 'student'
+      ? liveControls.collaborationMode === 'shared'
+        ? 'shared'
+        : liveSession.participantId
+      : 'teacher';
+
+  const isComparePeerActive = Boolean(
+    liveSession?.role === 'student' &&
+      liveControls.collaborationMode === 'individual' &&
+      !liveControls.spotlightBoardKey &&
+      liveControls.peerViewEnabled &&
+      studentViewedBoardKey !== 'self' &&
+      studentCompareWithPeer
+  );
+
+  const effectiveStudentBoardKey =
+    studentViewedBoardKey === 'self' || isComparePeerActive
+      ? ownStudentBoardKey
+      : studentViewedBoardKey;
+
   // Compute active live boardKey & read-only lock status
   const activeBoardKey = !liveSession
     ? 'local'
@@ -753,20 +844,19 @@ export const App: React.FC = () => {
       : liveControls.spotlightBoardKey &&
           liveControls.spotlightBoardKey !== liveSession.participantId
         ? liveControls.spotlightBoardKey
-        : liveControls.collaborationMode === 'shared'
-          ? 'shared'
-          : liveSession.participantId;
+        : effectiveStudentBoardKey;
 
   activeBoardKeyRef.current = activeBoardKey;
   historyBoardKeyRef.current = historyBoardKey;
 
-  const isStageReadOnly = Boolean(
-    liveSession &&
-      liveSession.role === 'student' &&
-      (liveControls.drawingLocked ||
-        (liveControls.spotlightBoardKey !== null &&
-          liveControls.spotlightBoardKey !== liveSession.participantId))
-  );
+  const peerAccess = getStudentPeerAccess({
+    role: liveSession?.role,
+    selfParticipantId: liveSession?.participantId,
+    viewedBoardKey: activeBoardKey,
+    controls: liveControls,
+  });
+
+  const isStageReadOnly = peerAccess.isReadOnly;
 
   const isStudentPageLocked = Boolean(
     liveSession?.role === 'student' && liveControls.pageLock
@@ -778,6 +868,36 @@ export const App: React.FC = () => {
         (liveControls.spotlightBoardKey !== null &&
           liveControls.spotlightBoardKey !== liveSession.participantId))
   );
+
+  const studentParticipantsOnly = useMemo(
+    () => liveParticipants.filter((p) => p.role === 'student'),
+    [liveParticipants]
+  );
+
+  const activePeerBannerLabel =
+    liveSession?.role === 'student' && studentViewedBoardKey !== 'self'
+      ? getPeerDisplayLabel(
+          studentViewedBoardKey,
+          studentParticipantsOnly,
+          Boolean(
+            liveControls.peerGradingEnabled && liveControls.peerGradingAnonymous
+          ),
+          'student'
+        )
+      : null;
+
+  useEffect(() => {
+    const allowed = peerAccess.allowedToolsOverride;
+    if (!allowed || allowed.length === 0) return;
+    if (!allowed.includes(activeTool)) {
+      const preferred: ToolType = allowed.includes('tick')
+        ? 'tick'
+        : allowed.includes('note')
+          ? 'note'
+          : allowed[0];
+      setActiveTool(preferred);
+    }
+  }, [peerAccess.allowedToolsOverride, activeTool]);
 
   const spotlightStudentName = liveControls.spotlightBoardKey
     ? liveParticipants.find((p) => p.id === liveControls.spotlightBoardKey)?.name ??
@@ -1530,7 +1650,7 @@ export const App: React.FC = () => {
     handleExitStudentFullscreen,
   ]);
 
-  const isSplitActive = isSplitView && visiblePages.length > 1;
+  const isSplitActive = isComparePeerActive || (isSplitView && visiblePages.length > 1);
   const activeZoomSlot: 'left' | 'right' = isSplitActive
     ? focusedSlot
     : 'left';
@@ -1902,14 +2022,22 @@ export const App: React.FC = () => {
   const renderStagePane = (
     page: WorksheetPage,
     slot: 'left' | 'right',
-    paneLabel?: string
+    paneLabel?: string,
+    compareOptions?: {
+      boardKey: string;
+      snapshot: WorkSnapshot;
+    }
   ) => {
     const pid = page.id;
-    const isFocused = !isSplitView || focusedSlot === slot;
+    const isFocused = !isSplitActive || focusedSlot === slot;
     const paneZoomFactor = slot === 'right' ? rightZoomFactor : leftZoomFactor;
+    const paneBoardKey = compareOptions ? compareOptions.boardKey : activeBoardKey;
+    const paneSnapshot = compareOptions ? compareOptions.snapshot : getPageSnapshot(pid);
+    const paneReadOnly = compareOptions ? true : isStageReadOnly;
+    const paneNotesOnly = compareOptions ? false : peerAccess.notesOnlyMode;
 
     const focusThisPane = () => {
-      if (isSplitView && focusedSlot !== slot) {
+      if (isSplitActive && focusedSlot !== slot) {
         if (focusedPage && editingTextId) {
           setEditingTextId(null);
           flushPendingGesture(focusedPage.id);
@@ -1928,7 +2056,7 @@ export const App: React.FC = () => {
       const canEditDoc = !liveSession || liveSession.role === 'teacher';
       return (
         <ReadingTextStage
-          key={`${activeBoardKey}-${slot}-${pid}`}
+          key={`${paneBoardKey}-${slot}-${pid}`}
           page={page}
           paneLabel={paneLabel}
           isFocusedPane={isFocused}
@@ -1938,14 +2066,14 @@ export const App: React.FC = () => {
           zoomFactor={paneZoomFactor}
           ctrlWheelZoom={settings.ctrlWheelZoom}
           onWheelZoomStep={(dir) => stepSlotZoom(slot, dir)}
-          snapshot={getPageSnapshot(pid)}
+          snapshot={paneSnapshot}
           onUpsertAnnotation={(ann) => upsertPageTextAnnotation(pid, ann)}
           onDeleteAnnotation={(annId) => deletePageTextAnnotation(pid, annId)}
           onUpdateQuestionAnswerLive={(qId, val) =>
             updatePageQuestionAnswerLive(pid, qId, val)
           }
           onFlushPendingGesture={() => flushPendingGesture(pid)}
-          isReadOnly={isStageReadOnly}
+          isReadOnly={paneReadOnly || paneNotesOnly}
           isLaserMode={liveSession?.role === 'teacher' && isLaserMode}
           laserPointer={liveSession ? activeLaser : null}
           onLaserMove={handleLaserMove}
@@ -1963,7 +2091,7 @@ export const App: React.FC = () => {
 
     return (
       <WorksheetStage
-        key={`${activeBoardKey}-${slot}-${pid}`}
+        key={`${paneBoardKey}-${slot}-${pid}`}
         page={page}
         paneLabel={paneLabel}
         isFocusedPane={isFocused}
@@ -1975,9 +2103,9 @@ export const App: React.FC = () => {
         logicalStampSize={logicalStampSize}
         logicalTextSize={logicalTextSize}
         zoomFactor={paneZoomFactor}
-        snapshot={getPageSnapshot(pid)}
-        selectedEntity={isFocused ? selectedEntity : null}
-        editingTextId={isFocused ? editingTextId : null}
+        snapshot={paneSnapshot}
+        selectedEntity={isFocused && !paneReadOnly ? selectedEntity : null}
+        editingTextId={isFocused && !paneReadOnly ? editingTextId : null}
         onSelectEntity={setSelectedEntity}
         onEditTextId={setEditingTextId}
         onBeginGesture={() => beginGesture(pid)}
@@ -2001,7 +2129,8 @@ export const App: React.FC = () => {
         shiftAxisLock={settings.shiftAxisLock}
         onWheelZoomStep={(dir) => stepSlotZoom(slot, dir)}
         onCanvasHoverChange={handleCanvasHoverChange}
-        isReadOnly={isStageReadOnly}
+        isReadOnly={paneReadOnly}
+        notesOnlyMode={paneNotesOnly}
         isLaserMode={liveSession?.role === 'teacher' && isLaserMode}
         laserPointer={liveSession ? activeLaser : null}
         onLaserMove={handleLaserMove}
@@ -2351,6 +2480,28 @@ export const App: React.FC = () => {
               ? () => setShowPageScopeModal(true)
               : undefined
           }
+          onOpenPeerViewModal={
+            liveSession.role === 'teacher'
+              ? () => setShowPeerViewModal(true)
+              : undefined
+          }
+          onOpenPeerGradingModal={
+            liveSession.role === 'teacher'
+              ? () => setShowPeerGradingModal(true)
+              : undefined
+          }
+          studentViewedBoardKey={studentViewedBoardKey}
+          studentCompareWithPeer={studentCompareWithPeer}
+          onSelectStudentViewedBoardKey={(nextBoardKey) => {
+            setStudentViewedBoardKey(nextBoardKey);
+            if (nextBoardKey === 'self') {
+              setStudentCompareWithPeer(false);
+            }
+          }}
+          onToggleStudentCompareWithPeer={() => {
+            setStudentCompareWithPeer((prev) => !prev);
+            setFocusedSlot('left');
+          }}
         />
       )}
 
@@ -2505,6 +2656,8 @@ export const App: React.FC = () => {
               }
               isStudentFullscreen={isStudentFullscreen}
               onExitStudentFullscreen={handleExitStudentFullscreen}
+              allowedToolsOverride={peerAccess.allowedToolsOverride}
+              hideClearAll={peerAccess.hideClearAll}
             />
           ) : (
             <div
@@ -2562,6 +2715,62 @@ export const App: React.FC = () => {
               </div>
             )}
 
+          {liveSession?.role === 'student' &&
+            !liveControls.spotlightBoardKey &&
+            activePeerBannerLabel && (
+              <div
+                className={`student-peer-banner ${
+                  liveControls.peerGradingEnabled ? 'is-grading' : ''
+                }`}
+                data-testid="student-peer-banner"
+                role="status"
+              >
+                <div className="student-peer-banner-msg">
+                  {liveControls.peerGradingEnabled ? (
+                    <UserCheck size={15} />
+                  ) : (
+                    <Eye size={15} />
+                  )}
+                  <span>
+                    {liveControls.peerGradingEnabled ? (
+                      <>
+                        Bạn đang chấm chéo bài của:{' '}
+                        <strong>{activePeerBannerLabel}</strong> (đã ẩn nút Xóa
+                        hết)
+                      </>
+                    ) : isComparePeerActive ? (
+                      <>
+                        Đang so sánh 2 cột: <strong>Bài của tôi</strong> (trái)
+                        ↔ <strong>{activePeerBannerLabel}</strong> (phải)
+                      </>
+                    ) : peerAccess.notesOnlyMode ? (
+                      <>
+                        Đang xem bài của <strong>{activePeerBannerLabel}</strong>{' '}
+                        — Chỉ được gắn <strong>Ghim Note</strong> góp ý (bảo vệ
+                        bài gốc)
+                      </>
+                    ) : (
+                      <>
+                        Đang xem bài của <strong>{activePeerBannerLabel}</strong>{' '}
+                        (chỉ xem)
+                      </>
+                    )}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="live-chip-btn"
+                  data-testid="btn-peer-banner-back-self"
+                  onClick={() => {
+                    setStudentCompareWithPeer(false);
+                    setStudentViewedBoardKey('self');
+                  }}
+                >
+                  Về bài của tôi
+                </button>
+              </div>
+            )}
+
           <div className="workspace-body-row">
             {settings.verticalPalette && !hideStudentToolbars && (
               <VerticalToolSidebar
@@ -2591,7 +2800,7 @@ export const App: React.FC = () => {
               <div
                 ref={stagesContainerRef}
                 className={`stages-split-container ${
-                  isSplitView && pages.length > 1 ? 'is-split' : 'is-single'
+                  isSplitActive ? 'is-split' : 'is-single'
                 }`}
                 data-testid="stages-container"
               >
@@ -2600,7 +2809,8 @@ export const App: React.FC = () => {
                     className="split-pane-slot"
                     data-testid="split-pane-left"
                     style={
-                      isSplitView && visiblePages.length > 1 && rightPage
+                      isComparePeerActive ||
+                      (isSplitView && visiblePages.length > 1 && rightPage)
                         ? {
                             width: `calc(${splitRatioPercent}% - 4px)`,
                             flex: '0 0 auto',
@@ -2611,11 +2821,13 @@ export const App: React.FC = () => {
                     {renderStagePane(
                       leftPage,
                       'left',
-                      isSplitView && visiblePages.length > 1
-                        ? `Page ${safeLeftIndex + 1}`
-                        : undefined
+                      isComparePeerActive
+                        ? `Bài của tôi (Page ${safeLeftIndex + 1})`
+                        : isSplitView && visiblePages.length > 1
+                          ? `Page ${safeLeftIndex + 1}`
+                          : undefined
                     )}
-                    {isSplitActive && rightPage && (
+                    {isSplitActive && (isComparePeerActive || rightPage) && (
                       <div
                         className={`floating-zoom-pill is-pane-pill ${
                           focusedSlot === 'left' ? 'is-focused-pill' : ''
@@ -2677,7 +2889,8 @@ export const App: React.FC = () => {
                     )}
                   </div>
                 )}
-                {isSplitView && visiblePages.length > 1 && rightPage && (
+                {((isComparePeerActive && leftPage) ||
+                  (isSplitView && visiblePages.length > 1 && rightPage)) && (
                   <>
                     <div
                       className="split-resize-divider"
@@ -2699,11 +2912,29 @@ export const App: React.FC = () => {
                         flex: '0 0 auto',
                       }}
                     >
-                      {renderStagePane(
-                        rightPage,
-                        'right',
-                        `Page ${safeRightIndex + 1}`
-                      )}
+                      {isComparePeerActive && leftPage
+                        ? (() => {
+                            void peerBoardsRevision;
+                            const peerSnap = normalizeWorkSnapshot(
+                              getCachedBoard(studentViewedBoardKey)[leftPage.id]
+                            );
+                            return renderStagePane(
+                              leftPage,
+                              'right',
+                              `Bài của ${activePeerBannerLabel || 'Bạn'} (Page ${safeLeftIndex + 1})`,
+                              {
+                                boardKey: studentViewedBoardKey,
+                                snapshot: peerSnap,
+                              }
+                            );
+                          })()
+                        : rightPage
+                          ? renderStagePane(
+                              rightPage,
+                              'right',
+                              `Page ${safeRightIndex + 1}`
+                            )
+                          : null}
                       <div
                         className={`floating-zoom-pill is-pane-pill ${
                           focusedSlot === 'right' ? 'is-focused-pill' : ''
@@ -2822,6 +3053,44 @@ export const App: React.FC = () => {
           sendTeacherControls({ allowedPageIds: nextAllowedIds })
         }
         onClose={() => setShowPageScopeModal(false)}
+      />
+
+      {/* Peer View & Comparison Settings Modal */}
+      <PeerViewModal
+        isOpen={showPeerViewModal}
+        peerViewEnabled={Boolean(liveControls.peerViewEnabled)}
+        peerViewAllowNotes={Boolean(liveControls.peerViewAllowNotes)}
+        studentsCount={studentParticipantsOnly.length}
+        onSavePeerView={({ peerViewEnabled, peerViewAllowNotes }) => {
+          sendTeacherControls({
+            peerViewEnabled,
+            peerViewAllowNotes,
+            ...(peerViewEnabled ? { peerGradingEnabled: false } : {}),
+          });
+        }}
+        onClose={() => setShowPeerViewModal(false)}
+      />
+
+      {/* 1-1 Peer Grading Assignment Modal */}
+      <PeerGradingModal
+        isOpen={showPeerGradingModal}
+        students={studentParticipantsOnly}
+        peerGradingEnabled={Boolean(liveControls.peerGradingEnabled)}
+        peerGradingAnonymous={Boolean(liveControls.peerGradingAnonymous)}
+        peerGradingAssignments={liveControls.peerGradingAssignments ?? {}}
+        onSavePeerGrading={({
+          peerGradingEnabled,
+          peerGradingAnonymous,
+          peerGradingAssignments,
+        }) => {
+          sendTeacherControls({
+            peerGradingEnabled,
+            peerGradingAnonymous,
+            peerGradingAssignments,
+            ...(peerGradingEnabled ? { peerViewEnabled: false } : {}),
+          });
+        }}
+        onClose={() => setShowPeerGradingModal(false)}
       />
 
       {/* Live Classroom Setup / Join Modal */}

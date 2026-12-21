@@ -237,6 +237,16 @@ export interface RoomControls {
   spotlightBoardKey: string | null;
   /** Optional list of WorksheetPage IDs students are allowed to see (null/undefined = all pages) */
   allowedPageIds?: string[] | null;
+  /** Allow students to view classmates' boards (for reference & side-by-side comparison) */
+  peerViewEnabled?: boolean;
+  /** When peerViewEnabled is on, allow students to attach Pin Notes on classmates' boards without altering original strokes/answers */
+  peerViewAllowNotes?: boolean;
+  /** Enable 1-1 peer grading assignments */
+  peerGradingEnabled?: boolean;
+  /** Mask classmate names as Bài #1, Bài #2 during peer grading */
+  peerGradingAnonymous?: boolean;
+  /** Map of reviewer participantId -> target student participantId */
+  peerGradingAssignments?: Record<string, string>;
 }
 
 export interface AudioPlaybackState {

@@ -41,6 +41,9 @@ interface UseClassroomCallbacks {
     boardKey: string,
     pages: Record<string, WorkSnapshot>
   ) => void;
+  onPeerBoardsLoaded?: (
+    boards: Record<string, Record<string, WorkSnapshot>>
+  ) => void;
   onAssetsUpdated: (room: RoomSummary) => void;
   onControlsUpdated: (controls: RoomControls) => void;
   onAudioSync: (playback: AudioPlaybackState) => void;
@@ -59,6 +62,11 @@ const DEFAULT_CONTROLS: RoomControls = {
   isSplitView: false,
   spotlightBoardKey: null,
   allowedPageIds: null,
+  peerViewEnabled: false,
+  peerViewAllowNotes: false,
+  peerGradingEnabled: false,
+  peerGradingAnonymous: false,
+  peerGradingAssignments: {},
 };
 
 export function useClassroom(callbacks: UseClassroomCallbacks) {
@@ -220,6 +228,16 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
           const pages = (msg.pages as Record<string, WorkSnapshot>) ?? {};
           boardsByKeyRef.current[boardKey] = pages;
           callbacksRef.current.onSpotlightBoardsLoaded?.(boardKey, pages);
+          return;
+        }
+
+        if (msgType === 'peer_boards') {
+          const peerBoards =
+            (msg.boards as Record<string, Record<string, WorkSnapshot>>) ?? {};
+          for (const [bKey, pageMap] of Object.entries(peerBoards)) {
+            boardsByKeyRef.current[bKey] = pageMap ?? {};
+          }
+          callbacksRef.current.onPeerBoardsLoaded?.(peerBoards);
           return;
         }
 

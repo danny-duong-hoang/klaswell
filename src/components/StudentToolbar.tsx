@@ -73,6 +73,8 @@ interface StudentToolbarProps {
   onToggleCollapsiblePalette: () => void;
   isStudentFullscreen: boolean;
   onExitStudentFullscreen: () => void;
+  allowedToolsOverride?: ToolType[] | null;
+  hideClearAll?: boolean;
 }
 
 const TOOL_BUTTON_META: Record<
@@ -202,6 +204,8 @@ export const StudentToolbar: React.FC<StudentToolbarProps> = ({
   onToggleCollapsiblePalette,
   isStudentFullscreen,
   onExitStudentFullscreen,
+  allowedToolsOverride = null,
+  hideClearAll = false,
 }) => {
   const [isHoverOpen, setIsHoverOpen] = useState(false);
   const hoverCloseTimerRef = useRef<number | null>(null);
@@ -240,8 +244,9 @@ export const StudentToolbar: React.FC<StudentToolbarProps> = ({
 
   const iconSize = singleLineRibbon ? 16 : 19;
   const presetDef = ENGINE_PRESETS[enginePreset] ?? ENGINE_PRESETS.all;
-  const visibleTools =
-    enginePreset === 'all' || showAllToolsOverride
+  const visibleTools = allowedToolsOverride
+    ? allowedToolsOverride
+    : enginePreset === 'all' || showAllToolsOverride
       ? ENGINE_PRESETS.all.tools
       : presetDef.tools;
 
@@ -284,7 +289,7 @@ export const StudentToolbar: React.FC<StudentToolbarProps> = ({
             );
           })}
 
-          {enginePreset !== 'all' && !isStudentFullscreen && (
+          {!allowedToolsOverride && enginePreset !== 'all' && !isStudentFullscreen && (
             <button
               type="button"
               className={`engine-more-tools-btn ${
@@ -363,16 +368,18 @@ export const StudentToolbar: React.FC<StudentToolbarProps> = ({
             <span>Redo</span>
           </button>
 
-          <button
-            type="button"
-            className="kid-tool-btn danger-outline"
-            data-testid="btn-clear-all"
-            disabled={!hasWork}
-            onClick={onRequestClearAll}
-          >
-            <RotateCcw size={iconSize - 1} />
-            <span>Clear all</span>
-          </button>
+          {!hideClearAll && (
+            <button
+              type="button"
+              className="kid-tool-btn danger-outline"
+              data-testid="btn-clear-all"
+              disabled={!hasWork}
+              onClick={onRequestClearAll}
+            >
+              <RotateCcw size={iconSize - 1} />
+              <span>Clear all</span>
+            </button>
+          )}
         </div>
 
         {/* Zoom Controls */}

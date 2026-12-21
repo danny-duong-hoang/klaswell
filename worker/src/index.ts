@@ -31,6 +31,11 @@ export interface RoomControls {
   isSplitView: boolean;
   spotlightBoardKey: string | null;
   allowedPageIds?: string[] | null;
+  peerViewEnabled?: boolean;
+  peerViewAllowNotes?: boolean;
+  peerGradingEnabled?: boolean;
+  peerGradingAnonymous?: boolean;
+  peerGradingAssignments?: Record<string, string>;
 }
 
 export interface AudioPlaybackState {
@@ -110,6 +115,11 @@ const DEFAULT_CONTROLS: RoomControls = {
   isSplitView: false,
   spotlightBoardKey: null,
   allowedPageIds: null,
+  peerViewEnabled: false,
+  peerViewAllowNotes: false,
+  peerGradingEnabled: false,
+  peerGradingAnonymous: false,
+  peerGradingAssignments: {},
 };
 
 const DEFAULT_AUDIO_PLAYBACK: AudioPlaybackState = {
@@ -474,6 +484,34 @@ export class ClassroomRoom extends DurableObject<Env> {
       submittedAt: r.submitted_at,
       updatedAt: r.updated_at,
     }));
+  }
+
+  private getAllStudentBoardKeys(): string[] {
+    return this.sql
+      .exec<{ id: string }>("SELECT id FROM participants WHERE role = 'student'")
+      .toArray()
+      .map((r) => r.id);
+  }
+
+  private getStudentVisibleBoardKeys(
+    participantId: string,
+    controls: RoomControls
+  ): string[] {
+    const keys = new Set<string>(['shared', participantId]);
+    if (controls.spotlightBoardKey) {
+      keys.add(controls.spotlightBoardKey);
+    }
+    if (controls.peerViewEnabled) {
+      for (const sid of this.getAllStudentBoardKeys()) {
+        keys.add(sid);
+      }
+    } else if (
+      controls.peerGradingEnabled &&
+      controls.peerGradingAssignments?.[participantId]
+    ) {
+      keys.add(controls.peerGradingAssignments[participantId]);
+    }
+    return Array.from(keys);
   }
 
   private getBoardsMap(boardKeys?: string[]): Record<string, Record<string, unknown>> {
@@ -869,13 +907,7 @@ export class ClassroomRoom extends DurableObject<Env> {
       const visibleBoardKeys =
         roleParam === 'teacher'
           ? undefined
-          : Array.from(
-              new Set(
-                ['shared', participantId, controls.spotlightBoardKey].filter(
-                  (v): v is string => Boolean(v)
-                )
-              )
-            );
+          : this.getStudentVisibleBoardKeys(participantId, controls);
 
       const initialPayload = {
         type: 'room_state',
@@ -1272,6 +1304,8 @@ export class ClassroomRoom extends DurableObject<Env> {
       }
 
       const controls = this.getControls(meta);
+      let effectiveSnapshot: Record<string, unknown> =
+        snapshot as Record<string, unknown>;
 
       if (attachment.role === 'student') {
         if (controls.drawingLocked) {
@@ -1283,12 +1317,69 @@ export class ClassroomRoom extends DurableObject<Env> {
           );
           return;
         }
-        const expectedKey =
+        const expectedOwnKey =
           controls.collaborationMode === 'shared'
             ? 'shared'
             : attachment.participantId;
-        if (boardKey !== expectedKey) {
+        const assignedTarget = controls.peerGradingEnabled
+          ? controls.peerGradingAssignments?.[attachment.participantId]
+          : undefined;
+
+        const isOwnWrite = boardKey === expectedOwnKey;
+        const isAssignedPeerGradingWrite = Boolean(
+          controls.peerGradingEnabled &&
+            assignedTarget === boardKey &&
+            boardKey !== 'teacher' &&
+            boardKey !== 'shared'
+        );
+        const isPeerNotesOnlyWrite = Boolean(
+          !isOwnWrite &&
+            !isAssignedPeerGradingWrite &&
+            controls.peerViewEnabled &&
+            controls.peerViewAllowNotes &&
+            boardKey !== 'teacher' &&
+            boardKey !== 'shared'
+        );
+
+        if (!isOwnWrite && !isAssignedPeerGradingWrite && !isPeerNotesOnlyWrite) {
           return;
+        }
+
+        if (isPeerNotesOnlyWrite) {
+          // Server-enforced protection: in Peer View notes-only mode, preserve the classmate's original work
+          // and allow updating only pinNotes.
+          const existingRow = this.sql
+            .exec<{ snapshot_json: string }>(
+              'SELECT snapshot_json FROM boards WHERE board_key = ? AND page_id = ?',
+              boardKey,
+              pageId
+            )
+            .toArray()[0];
+          let existingSnap: Record<string, unknown> = {
+            strokes: [],
+            lines: [],
+            stamps: [],
+            texts: [],
+            textAnnotations: [],
+            pinNotes: [],
+            questionAnswers: {},
+          };
+          if (existingRow) {
+            try {
+              existingSnap = JSON.parse(existingRow.snapshot_json) as Record<
+                string,
+                unknown
+              >;
+            } catch {
+              // Keep safe empty base
+            }
+          }
+          effectiveSnapshot = {
+            ...existingSnap,
+            pinNotes: Array.isArray(effectiveSnapshot.pinNotes)
+              ? effectiveSnapshot.pinNotes
+              : [],
+          };
         }
       }
 
@@ -1298,7 +1389,7 @@ export class ClassroomRoom extends DurableObject<Env> {
          VALUES (?, ?, ?, ?)`,
         boardKey,
         pageId,
-        JSON.stringify(snapshot),
+        JSON.stringify(effectiveSnapshot),
         now
       );
 
@@ -1314,21 +1405,28 @@ export class ClassroomRoom extends DurableObject<Env> {
         type: 'board_update',
         boardKey,
         pageId,
-        snapshot,
+        snapshot: effectiveSnapshot,
         senderId: attachment.participantId,
       });
 
       const isPublicBoard =
-        boardKey === 'shared' || boardKey === controls.spotlightBoardKey;
+        boardKey === 'shared' ||
+        boardKey === controls.spotlightBoardKey ||
+        (Boolean(controls.peerViewEnabled) && boardKey !== 'teacher');
 
       for (const peer of this.ctx.getWebSockets()) {
         if (peer === ws) continue;
         const peerAtt = peer.deserializeAttachment() as SocketAttachment | null;
         if (!peerAtt) continue;
+        const isPeerAssignedGrader =
+          peerAtt.role === 'student' &&
+          Boolean(controls.peerGradingEnabled) &&
+          controls.peerGradingAssignments?.[peerAtt.participantId] === boardKey;
         if (
           isPublicBoard ||
           peerAtt.role === 'teacher' ||
-          peerAtt.participantId === boardKey
+          peerAtt.participantId === boardKey ||
+          isPeerAssignedGrader
         ) {
           try {
             peer.send(outbound);
@@ -1392,6 +1490,39 @@ export class ClassroomRoom extends DurableObject<Env> {
                   )
                 )
               : (current.allowedPageIds ?? null),
+        peerViewEnabled:
+          typeof patch.peerViewEnabled === 'boolean'
+            ? patch.peerViewEnabled
+            : Boolean(current.peerViewEnabled),
+        peerViewAllowNotes:
+          typeof patch.peerViewAllowNotes === 'boolean'
+            ? patch.peerViewAllowNotes
+            : Boolean(current.peerViewAllowNotes),
+        peerGradingEnabled:
+          typeof patch.peerGradingEnabled === 'boolean'
+            ? patch.peerGradingEnabled
+            : Boolean(current.peerGradingEnabled),
+        peerGradingAnonymous:
+          typeof patch.peerGradingAnonymous === 'boolean'
+            ? patch.peerGradingAnonymous
+            : Boolean(current.peerGradingAnonymous),
+        peerGradingAssignments:
+          patch.peerGradingAssignments &&
+          typeof patch.peerGradingAssignments === 'object' &&
+          !Array.isArray(patch.peerGradingAssignments)
+            ? Object.fromEntries(
+                Object.entries(
+                  patch.peerGradingAssignments as Record<string, unknown>
+                ).filter(
+                  ([rev, tgt]) =>
+                    typeof rev === 'string' &&
+                    typeof tgt === 'string' &&
+                    rev.trim().length > 0 &&
+                    tgt.trim().length > 0 &&
+                    rev.trim() !== tgt.trim()
+                ) as Array<[string, string]>
+              )
+            : (current.peerGradingAssignments ?? {}),
       };
 
       this.sql.exec(
@@ -1417,6 +1548,42 @@ export class ClassroomRoom extends DurableObject<Env> {
           boardKey: next.spotlightBoardKey,
           pages: spotlightPages,
         });
+      }
+
+      const peerAccessChanged =
+        (next.peerViewEnabled && !current.peerViewEnabled) ||
+        (next.peerGradingEnabled &&
+          (!current.peerGradingEnabled ||
+            JSON.stringify(next.peerGradingAssignments ?? {}) !==
+              JSON.stringify(current.peerGradingAssignments ?? {})));
+
+      if (peerAccessChanged) {
+        const allStudentBoards = this.getBoardsMap(this.getAllStudentBoardKeys());
+        for (const peer of this.ctx.getWebSockets()) {
+          const peerAtt = peer.deserializeAttachment() as SocketAttachment | null;
+          if (!peerAtt || peerAtt.role !== 'student') continue;
+
+          const studentBoardsPayload: Record<string, Record<string, unknown>> = {};
+          if (next.peerViewEnabled) {
+            Object.assign(studentBoardsPayload, allStudentBoards);
+          } else if (next.peerGradingEnabled) {
+            const targetKey = next.peerGradingAssignments?.[peerAtt.participantId];
+            if (targetKey) {
+              studentBoardsPayload[targetKey] = allStudentBoards[targetKey] ?? {};
+            }
+          }
+
+          try {
+            peer.send(
+              JSON.stringify({
+                type: 'peer_boards',
+                boards: studentBoardsPayload,
+              })
+            );
+          } catch {
+            // Ignore closed socket
+          }
+        }
       }
       return;
     }
