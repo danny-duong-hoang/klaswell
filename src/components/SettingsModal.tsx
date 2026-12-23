@@ -6,6 +6,7 @@ import {
   Minimize2,
   Mouse,
   MoveHorizontal,
+  MousePointer2,
   Palette,
   PanelTop,
   RotateCcw,
@@ -255,6 +256,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               data-testid="setting-silent-student-inspection"
               checked={settings.silentStudentInspection}
               onChange={() => toggle('silentStudentInspection')}
+            />
+          </label>
+
+          <label className="setting-row" htmlFor="toggle-show-live-cursors">
+            <div className="setting-icon-box emerald">
+              <MousePointer2 size={20} />
+            </div>
+            <div className="setting-info">
+              <span className="setting-label">
+                Hiển thị con trỏ chuột trực tiếp (Live Cursors)
+              </span>
+              <span className="setting-desc">
+                Khi có nhiều người (giáo viên hoặc bạn cùng lớp) đang xem cùng một bảng và cùng một trang, hiện vị trí con trỏ của nhau theo thời gian thực (chỉ truyền khi có người khác đang xem bảng đó để tối ưu hiệu năng).
+              </span>
+            </div>
+            <input
+              id="toggle-show-live-cursors"
+              type="checkbox"
+              className="setting-switch"
+              data-testid="setting-show-live-cursors"
+              checked={settings.showLiveCursors}
+              onChange={() => toggle('showLiveCursors')}
             />
           </label>
         </div>

@@ -1,16 +1,29 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Columns2,
+  Eye,
   Lock,
+  Navigation,
   Square,
   Trash2,
+  Users,
 } from 'lucide-react';
 import { ENGINE_PRESETS, ENGINE_PRESET_LIST } from '../constants';
-import type { EnginePresetId, WorksheetPage } from '../types';
+import type {
+  EnginePresetId,
+  ViewPresenceItem,
+  WorksheetPage,
+} from '../types';
+import {
+  buildGroupedViewersSummary,
+  getParticipantAccentColor,
+  type TargetStudentActivePageInfo,
+  type TeacherViewingMyBoardInfo,
+} from '../utils/presenceLogic';
 
 interface PageNavigationBarProps {
   pages: WorksheetPage[];
@@ -29,6 +42,10 @@ interface PageNavigationBarProps {
   onChangePageEngine: (pageId: string, preset: EnginePresetId) => void;
   onApplyEngineToAllPages: (preset: EnginePresetId) => void;
   onRemovePage: (pageId: string) => void;
+  studentActivePage?: TargetStudentActivePageInfo | null;
+  teacherViewingMyBoard?: TeacherViewingMyBoardInfo | null;
+  otherViewers?: ViewPresenceItem[];
+  onJumpToGlobalPageIndex?: (globalPageIndex: number) => void;
 }
 
 export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
@@ -48,7 +65,25 @@ export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
   onChangePageEngine,
   onApplyEngineToAllPages,
   onRemovePage,
+  studentActivePage = null,
+  teacherViewingMyBoard = null,
+  otherViewers = [],
+  onJumpToGlobalPageIndex,
 }) => {
+  const [showViewersPopover, setShowViewersPopover] = useState(false);
+  const viewersPopoverRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!showViewersPopover) return;
+    const handleOutside = (e: PointerEvent) => {
+      if (!viewersPopoverRef.current?.contains(e.target as Node)) {
+        setShowViewersPopover(false);
+      }
+    };
+    document.addEventListener('pointerdown', handleOutside);
+    return () => document.removeEventListener('pointerdown', handleOutside);
+  }, [showViewersPopover]);
+
   const activePage = pages[activePageIndex];
   if (!activePage) return null;
 
@@ -56,11 +91,17 @@ export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
   const targetTeacherPage = pages[targetTeacherIndex] ?? activePage;
 
   const showTeacherControls = isTeacherModeOpen && !isStudentFullscreen;
+  const hasPresencePills = Boolean(
+    studentActivePage || teacherViewingMyBoard || otherViewers.length > 0
+  );
 
-  // Hide bar if single page and no teacher controls need to be shown
-  if (pages.length <= 1 && !showTeacherControls) {
+  // Hide bar if single page and no teacher controls or presence pills need to be shown
+  if (pages.length <= 1 && !showTeacherControls && !hasPresencePills) {
     return null;
   }
+
+  const viewerSummary =
+    otherViewers.length > 0 ? buildGroupedViewersSummary(otherViewers, 3) : null;
 
   const companionPage = pages[companionPageIndex];
   const activeEngineLabel =
@@ -309,6 +350,142 @@ export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
               <Trash2 size={14} />
               <span>Xóa trang này</span>
             </button>
+          )}
+        </div>
+      )}
+
+      {/* Live Page Presence Pills (student active page, teacher watching, multi-viewers) */}
+      {hasPresencePills && (
+        <div className="page-presence-strip" data-testid="page-presence-strip">
+          {studentActivePage && (
+            <button
+              type="button"
+              className={`presence-status-pill is-student ${
+                !studentActivePage.isSamePage && onJumpToGlobalPageIndex
+                  ? 'is-clickable'
+                  : ''
+              }`}
+              data-testid="student-active-page-pill"
+              disabled={
+                studentActivePage.isSamePage || !onJumpToGlobalPageIndex
+              }
+              onClick={() =>
+                onJumpToGlobalPageIndex?.(studentActivePage.pageIndex)
+              }
+              title={
+                studentActivePage.isSamePage
+                  ? `${studentActivePage.studentName} cũng đang mở trang này`
+                  : `Bấm để nhảy tới Trang ${studentActivePage.pageIndex + 1} của ${studentActivePage.studentName}`
+              }
+            >
+              <span
+                className={`roster-dot ${
+                  studentActivePage.online ? 'is-online' : 'is-offline'
+                }`}
+              />
+              <span>
+                {studentActivePage.studentName} đang ở{' '}
+                <strong>
+                  Trang {studentActivePage.pageIndex + 1}
+                  {studentActivePage.secondaryPageIndex !== null
+                    ? ` & ${studentActivePage.secondaryPageIndex + 1}`
+                    : ''}
+                </strong>
+              </span>
+              {!studentActivePage.isSamePage && onJumpToGlobalPageIndex && (
+                <span className="presence-jump-tag">
+                  <Navigation size={11} />
+                  <span>Tới</span>
+                </span>
+              )}
+            </button>
+          )}
+
+          {teacherViewingMyBoard && (
+            <span
+              className="presence-status-pill is-teacher"
+              data-testid="teacher-watching-page-pill"
+              title={`Giáo viên ${teacherViewingMyBoard.teacherName} đang xem bài của bạn`}
+            >
+              <Eye size={13} />
+              <span>
+                GV đang xem{' '}
+                <strong>
+                  Trang {teacherViewingMyBoard.pageIndex + 1}
+                  {teacherViewingMyBoard.secondaryPageIndex !== null
+                    ? ` & ${teacherViewingMyBoard.secondaryPageIndex + 1}`
+                    : ''}
+                </strong>
+              </span>
+            </span>
+          )}
+
+          {viewerSummary && (
+            <div className="presence-viewers-group" ref={viewersPopoverRef}>
+              {viewerSummary.visibleChips.map((viewer) => (
+                <span
+                  key={viewer.participantId}
+                  className="presence-viewer-chip"
+                  data-testid={`viewer-chip-${viewer.participantId}`}
+                  title={`${viewer.role === 'teacher' ? 'Giáo viên' : 'Học sinh'} ${viewer.name} đang xem Trang ${viewer.pageIndex + 1}`}
+                >
+                  <span
+                    className="presence-viewer-dot"
+                    style={{
+                      backgroundColor: getParticipantAccentColor(
+                        viewer.participantId,
+                        viewer.role
+                      ),
+                    }}
+                  />
+                  <span>
+                    {viewer.role === 'teacher' ? 'GV' : viewer.name} • P.
+                    {viewer.pageIndex + 1}
+                  </span>
+                </span>
+              ))}
+
+              {viewerSummary.overflowCount > 0 && (
+                <button
+                  type="button"
+                  className={`presence-overflow-btn ${
+                    showViewersPopover ? 'is-open' : ''
+                  }`}
+                  data-testid="btn-viewers-overflow"
+                  onClick={() => setShowViewersPopover((prev) => !prev)}
+                  title="Xem danh sách tất cả người đang mở bảng này"
+                >
+                  <Users size={12} />
+                  <span>+{viewerSummary.overflowCount} đang xem</span>
+                </button>
+              )}
+
+              {showViewersPopover && viewerSummary.overflowCount > 0 && (
+                <div
+                  className="presence-viewers-popover"
+                  data-testid="viewers-overflow-popover"
+                >
+                  <div className="presence-viewers-popover-title">
+                    {otherViewers.length} người đang xem bảng này
+                  </div>
+                  <div className="presence-viewers-breakdown">
+                    {viewerSummary.pageBreakdown.map((group) => (
+                      <div
+                        key={group.pageIndex}
+                        className="presence-breakdown-row"
+                      >
+                        <span className="presence-breakdown-page">
+                          Trang {group.pageIndex + 1} ({group.count})
+                        </span>
+                        <span className="presence-breakdown-names">
+                          {group.names.join(', ')}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
           )}
         </div>
       )}

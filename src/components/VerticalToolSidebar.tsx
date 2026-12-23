@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Pin } from 'lucide-react';
 import {
   BRUSH_SIZE_PRESETS,
@@ -8,11 +8,15 @@ import {
   TEXT_SIZE_PRESETS,
 } from '../constants';
 import type { ColourOption, ToolType } from '../types';
+import { isCustomColourOption } from '../utils/colorUtils';
+import { ColourMixerPopover } from './ColourMixerPopover';
 
 interface VerticalToolSidebarProps {
   activeTool: ToolType;
   selectedColour: ColourOption;
   onSelectColour: (colour: ColourOption) => void;
+  recentCustomColours: ColourOption[];
+  onCommitCustomColour: (colour: ColourOption) => void;
   logicalBrushSize: number;
   onChangeBrushSize: (size: number) => void;
   logicalLineWidth: number;
@@ -30,6 +34,8 @@ export const VerticalToolSidebar: React.FC<VerticalToolSidebarProps> = ({
   activeTool,
   selectedColour,
   onSelectColour,
+  recentCustomColours,
+  onCommitCustomColour,
   logicalBrushSize,
   onChangeBrushSize,
   logicalLineWidth,
@@ -43,11 +49,24 @@ export const VerticalToolSidebar: React.FC<VerticalToolSidebarProps> = ({
   onToggleCollapsiblePalette,
 }) => {
   const [isHovered, setIsHovered] = useState(false);
+  const [isMixerOpen, setIsMixerOpen] = useState(false);
+  const mixerTriggerRef = useRef<HTMLButtonElement | null>(null);
   const usesPalette = activeTool !== 'eraser' && activeTool !== 'pan';
   const usesSolidSwatch =
     activeTool !== 'colour' && activeTool !== 'highlighter';
+  const isCustomSelected = isCustomColourOption(selectedColour);
+  const customDisplayColor = usesSolidSwatch
+    ? selectedColour.textHex
+    : selectedColour.swatchHex;
 
-  const isCollapsedRail = collapsiblePalette && !isHovered;
+  useEffect(() => {
+    if (!usesPalette) {
+      setIsMixerOpen(false);
+    }
+  }, [usesPalette]);
+
+  const isExpanded = isHovered || isMixerOpen;
+  const isCollapsedRail = collapsiblePalette && !isExpanded;
 
   return (
     <div
@@ -61,7 +80,7 @@ export const VerticalToolSidebar: React.FC<VerticalToolSidebarProps> = ({
         className={`vertical-tool-sidebar ${
           compactPalette ? 'is-compact' : ''
         } ${collapsiblePalette ? 'is-collapsible' : ''} ${
-          isHovered ? 'is-hover-expanded' : ''
+          isExpanded ? 'is-hover-expanded' : ''
         }`}
         data-testid="vertical-tool-sidebar"
         aria-label="Colour and size options"
@@ -135,6 +154,35 @@ export const VerticalToolSidebar: React.FC<VerticalToolSidebarProps> = ({
                   </button>
                 );
               })}
+
+              <button
+                ref={mixerTriggerRef}
+                type="button"
+                data-testid="colour-custom-mixer"
+                className={`colour-swatch-btn vertical colour-mixer-trigger-btn ${
+                  compactPalette || isCollapsedRail ? 'is-compact' : ''
+                } ${isCustomSelected || isMixerOpen ? 'is-selected' : ''}`}
+                onClick={() => setIsMixerOpen((prev) => !prev)}
+                title={
+                  isCustomSelected
+                    ? `Màu đang mix: ${selectedColour.label} — Bấm để chỉnh`
+                    : 'Mix màu tự do (chọn mọi màu sắc & độ đậm)'
+                }
+                aria-label="Mix màu tự do"
+                aria-expanded={isMixerOpen}
+              >
+                <span className="colour-circle is-rainbow">
+                  {isCustomSelected && (
+                    <span
+                      className="colour-custom-active-dot"
+                      style={{ backgroundColor: customDisplayColor }}
+                    />
+                  )}
+                </span>
+                {!compactPalette && !isCollapsedRail && (
+                  <span className="colour-name">Mix màu</span>
+                )}
+              </button>
             </div>
           </div>
         )}
@@ -281,6 +329,20 @@ export const VerticalToolSidebar: React.FC<VerticalToolSidebarProps> = ({
         </div>
       )}
       </aside>
+
+      <ColourMixerPopover
+        isOpen={isMixerOpen && usesPalette}
+        anchorEl={mixerTriggerRef.current}
+        placement="right"
+        activeTool={activeTool}
+        selectedColour={selectedColour}
+        recentCustomColours={recentCustomColours}
+        onSelectColour={onSelectColour}
+        onCommitCustomColour={onCommitCustomColour}
+        onClose={() => setIsMixerOpen(false)}
+        onPopoverMouseEnter={() => setIsHovered(true)}
+        onPopoverMouseLeave={() => setIsHovered(false)}
+      />
     </div>
   );
 };

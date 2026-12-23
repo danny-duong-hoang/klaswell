@@ -337,6 +337,32 @@ export interface LaserPointerState {
   y: number;
 }
 
+export interface ViewPresenceItem {
+  participantId: string;
+  name: string;
+  role: LiveRole;
+  /** Board currently viewed: 'teacher' | 'shared' | <studentParticipantId> */
+  boardKey: string;
+  /** Global 0-based page index currently focused */
+  pageIndex: number;
+  /** Optional secondary 0-based global page index when 2 Pages split view is active */
+  secondaryPageIndex: number | null;
+  updatedAt: number;
+}
+
+export interface RemoteCursorItem {
+  participantId: string;
+  name: string;
+  role: LiveRole;
+  boardKey: string;
+  pageId: string;
+  /** X coordinate in natural worksheet pixels */
+  x: number;
+  y: number;
+  active: boolean;
+  updatedAt: number;
+}
+
 export interface AppSettings {
   /** Place colour palette and brush/text size controls in a vertical sidebar to maximize worksheet height */
   verticalPalette: boolean;
@@ -354,4 +380,6 @@ export interface AppSettings {
   shiftAxisLock: boolean;
   /** Let teacher browse & grade student tabs freely across pages without pulling students' pages */
   silentStudentInspection: boolean;
+  /** Show live remote cursors when multiple people view the same board/page */
+  showLiveCursors: boolean;
 }

@@ -33,6 +33,8 @@ import {
   TEXT_SIZE_PRESETS,
 } from '../constants';
 import type { ColourOption, EnginePresetId, ToolType } from '../types';
+import { isCustomColourOption } from '../utils/colorUtils';
+import { ColourMixerPopover } from './ColourMixerPopover';
 
 interface StudentToolbarProps {
   activeTool: ToolType;
@@ -42,6 +44,8 @@ interface StudentToolbarProps {
   onToggleAllToolsOverride: () => void;
   selectedColour: ColourOption;
   onSelectColour: (colour: ColourOption) => void;
+  recentCustomColours: ColourOption[];
+  onCommitCustomColour: (colour: ColourOption) => void;
   logicalBrushSize: number;
   onChangeBrushSize: (size: number) => void;
   logicalLineWidth: number;
@@ -173,6 +177,8 @@ export const StudentToolbar: React.FC<StudentToolbarProps> = ({
   onToggleAllToolsOverride,
   selectedColour,
   onSelectColour,
+  recentCustomColours,
+  onCommitCustomColour,
   logicalBrushSize,
   onChangeBrushSize,
   logicalLineWidth,
@@ -208,7 +214,9 @@ export const StudentToolbar: React.FC<StudentToolbarProps> = ({
   hideClearAll = false,
 }) => {
   const [isHoverOpen, setIsHoverOpen] = useState(false);
+  const [isMixerOpen, setIsMixerOpen] = useState(false);
   const hoverCloseTimerRef = useRef<number | null>(null);
+  const mixerTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     return () => {
@@ -224,6 +232,14 @@ export const StudentToolbar: React.FC<StudentToolbarProps> = ({
     }
   }, [collapsiblePalette]);
 
+  const usesPalette = activeTool !== 'eraser' && activeTool !== 'pan';
+
+  useEffect(() => {
+    if (!usesPalette || verticalPalette) {
+      setIsMixerOpen(false);
+    }
+  }, [usesPalette, verticalPalette]);
+
   const openHoverPopover = () => {
     if (hoverCloseTimerRef.current !== null) {
       window.clearTimeout(hoverCloseTimerRef.current);
@@ -233,6 +249,7 @@ export const StudentToolbar: React.FC<StudentToolbarProps> = ({
   };
 
   const scheduleCloseHoverPopover = () => {
+    if (isMixerOpen) return;
     if (hoverCloseTimerRef.current !== null) {
       window.clearTimeout(hoverCloseTimerRef.current);
     }
@@ -250,9 +267,12 @@ export const StudentToolbar: React.FC<StudentToolbarProps> = ({
       ? ENGINE_PRESETS.all.tools
       : presetDef.tools;
 
-  const usesPalette = activeTool !== 'eraser' && activeTool !== 'pan';
   const usesSolidSwatch =
     activeTool !== 'colour' && activeTool !== 'highlighter';
+  const isCustomSelected = isCustomColourOption(selectedColour);
+  const customDisplayColor = usesSolidSwatch
+    ? selectedColour.textHex
+    : selectedColour.swatchHex;
 
   return (
     <div
@@ -480,7 +500,7 @@ export const StudentToolbar: React.FC<StudentToolbarProps> = ({
       </div>
 
       {/* Contextual Secondary Row (rendered horizontally or as hover-popover when collapsed) */}
-      {!verticalPalette && (!collapsiblePalette || isHoverOpen) && (
+      {!verticalPalette && (!collapsiblePalette || isHoverOpen || isMixerOpen) && (
         <div
           className={`toolbar-secondary-row ${
             compactPalette || collapsiblePalette ? 'is-compact' : ''
@@ -529,6 +549,35 @@ export const StudentToolbar: React.FC<StudentToolbarProps> = ({
                   </button>
                 );
               })}
+
+              <button
+                ref={mixerTriggerRef}
+                type="button"
+                data-testid="colour-custom-mixer"
+                className={`colour-swatch-btn colour-mixer-trigger-btn ${
+                  compactPalette || collapsiblePalette ? 'is-compact' : ''
+                } ${isCustomSelected || isMixerOpen ? 'is-selected' : ''}`}
+                onClick={() => setIsMixerOpen((prev) => !prev)}
+                title={
+                  isCustomSelected
+                    ? `Màu đang mix: ${selectedColour.label} — Bấm để chỉnh`
+                    : 'Mix màu tự do (chọn mọi màu sắc & độ đậm)'
+                }
+                aria-label="Mix màu tự do"
+                aria-expanded={isMixerOpen}
+              >
+                <span className="colour-circle is-rainbow">
+                  {isCustomSelected && (
+                    <span
+                      className="colour-custom-active-dot"
+                      style={{ backgroundColor: customDisplayColor }}
+                    />
+                  )}
+                </span>
+                {!(compactPalette || collapsiblePalette) && (
+                  <span className="colour-name">Mix màu</span>
+                )}
+              </button>
             </div>
           )}
 
@@ -717,6 +766,27 @@ export const StudentToolbar: React.FC<StudentToolbarProps> = ({
           </div>
         </div>
       )}
+
+      <ColourMixerPopover
+        isOpen={isMixerOpen && usesPalette && !verticalPalette}
+        anchorEl={mixerTriggerRef.current}
+        placement="bottom"
+        activeTool={activeTool}
+        selectedColour={selectedColour}
+        recentCustomColours={recentCustomColours}
+        onSelectColour={onSelectColour}
+        onCommitCustomColour={onCommitCustomColour}
+        onClose={() => {
+          setIsMixerOpen(false);
+          if (collapsiblePalette) {
+            setIsHoverOpen(false);
+          }
+        }}
+        onPopoverMouseEnter={collapsiblePalette ? openHoverPopover : undefined}
+        onPopoverMouseLeave={
+          collapsiblePalette ? scheduleCloseHoverPopover : undefined
+        }
+      />
     </div>
   );
 };

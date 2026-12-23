@@ -116,6 +116,7 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
 
   const students = participants.filter((p) => p.role === 'student');
   const onlineStudents = students.filter((p) => p.online);
+  const hasMultipleStudents = students.length > 1;
   const selfInfo = students.find((p) => p.id === selfParticipantId);
   const isSubmitted = Boolean(selfInfo?.submittedAt);
 
@@ -274,39 +275,43 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
               </button>
             )}
 
-            {controls.collaborationMode === 'individual' && onOpenPeerViewModal && (
-              <button
-                type="button"
-                className={`live-chip-btn ${
-                  controls.peerViewEnabled ? 'is-active' : ''
-                }`}
-                data-testid="btn-live-peer-view"
-                onClick={onOpenPeerViewModal}
-                title="Cho phép học sinh xem và so sánh bài của các bạn khác"
-              >
-                <Eye size={14} />
-                <span>
-                  {controls.peerViewEnabled ? 'Đang mở Xem bài' : 'Xem bài bạn'}
-                </span>
-              </button>
-            )}
+            {controls.collaborationMode === 'individual' &&
+              onOpenPeerViewModal &&
+              (hasMultipleStudents || Boolean(controls.peerViewEnabled)) && (
+                <button
+                  type="button"
+                  className={`live-chip-btn ${
+                    controls.peerViewEnabled ? 'is-active' : ''
+                  }`}
+                  data-testid="btn-live-peer-view"
+                  onClick={onOpenPeerViewModal}
+                  title="Cho phép học sinh xem và so sánh bài của các bạn khác"
+                >
+                  <Eye size={14} />
+                  <span>
+                    {controls.peerViewEnabled ? 'Đang mở Xem bài' : 'Xem bài bạn'}
+                  </span>
+                </button>
+              )}
 
-            {controls.collaborationMode === 'individual' && onOpenPeerGradingModal && (
-              <button
-                type="button"
-                className={`live-chip-btn ${
-                  controls.peerGradingEnabled ? 'is-warning' : ''
-                }`}
-                data-testid="btn-live-peer-grading"
-                onClick={onOpenPeerGradingModal}
-                title="Ghép cặp học sinh chấm điểm chéo 1-1 cho nhau"
-              >
-                <UserCheck size={14} />
-                <span>
-                  {controls.peerGradingEnabled ? 'Đang Chấm chéo' : 'Chấm chéo'}
-                </span>
-              </button>
-            )}
+            {controls.collaborationMode === 'individual' &&
+              onOpenPeerGradingModal &&
+              (hasMultipleStudents || Boolean(controls.peerGradingEnabled)) && (
+                <button
+                  type="button"
+                  className={`live-chip-btn ${
+                    controls.peerGradingEnabled ? 'is-warning' : ''
+                  }`}
+                  data-testid="btn-live-peer-grading"
+                  onClick={onOpenPeerGradingModal}
+                  title="Ghép cặp học sinh chấm điểm chéo 1-1 cho nhau"
+                >
+                  <UserCheck size={14} />
+                  <span>
+                    {controls.peerGradingEnabled ? 'Đang Chấm chéo' : 'Chấm chéo'}
+                  </span>
+                </button>
+              )}
 
             <button
               type="button"

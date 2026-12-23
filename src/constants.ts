@@ -17,6 +17,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   spacebarPan: true,
   shiftAxisLock: true,
   silentStudentInspection: true,
+  showLiveCursors: true,
 };
 
 export const WORKSHEET_FONT_FAMILY = "'Segoe UI', 'Trebuchet MS', Arial, sans-serif";

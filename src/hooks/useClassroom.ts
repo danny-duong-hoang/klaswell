@@ -4,11 +4,14 @@ import type {
   LaserPointerState,
   LiveRole,
   ParticipantInfo,
+  RemoteCursorItem,
   RoomControls,
   RoomSummary,
+  ViewPresenceItem,
   WorkSnapshot,
 } from '../types';
 import { buildRoomWebSocketUrl } from '../utils/liveClient';
+import { CURSOR_STALE_MS } from '../utils/presenceLogic';
 import { DEFAULT_TIMER_STATE } from '../utils/timerLogic';
 
 export type ConnectionStatus =
@@ -79,6 +82,7 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
     useState<ConnectionStatus>('disconnected');
   const [room, setRoom] = useState<RoomSummary | null>(null);
   const [participants, setParticipants] = useState<ParticipantInfo[]>([]);
+  const [viewers, setViewers] = useState<ViewPresenceItem[]>([]);
   const [controls, setControls] = useState<RoomControls>(DEFAULT_CONTROLS);
   const [laserPointer, setLaserPointer] = useState<LaserPointerState>({
     active: false,
@@ -100,7 +104,26 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
   const reconnectTimerRef = useRef<number | null>(null);
   const pingTimerRef = useRef<number | null>(null);
   const laserHideTimerRef = useRef<number | null>(null);
+  const cursorExpiryTimerRef = useRef<number | null>(null);
   const manualDisconnectRef = useRef<boolean>(false);
+  const lastViewStateSentRef = useRef<string | null>(null);
+
+  // External store for remote cursors so high-frequency pointer moves never re-render App or Canvas stages
+  const cursorsMapRef = useRef<Record<string, RemoteCursorItem>>({});
+  const cursorListenersRef = useRef<Set<() => void>>(new Set());
+
+  const notifyCursorListeners = useCallback(() => {
+    cursorListenersRef.current.forEach((cb) => cb());
+  }, []);
+
+  const subscribeCursors = useCallback((cb: () => void) => {
+    cursorListenersRef.current.add(cb);
+    return () => {
+      cursorListenersRef.current.delete(cb);
+    };
+  }, []);
+
+  const getCursorsSnapshot = useCallback(() => cursorsMapRef.current, []);
 
   const clearTimers = useCallback(() => {
     if (reconnectTimerRef.current !== null) {
@@ -115,7 +138,47 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
       window.clearTimeout(laserHideTimerRef.current);
       laserHideTimerRef.current = null;
     }
+    if (cursorExpiryTimerRef.current !== null) {
+      window.clearInterval(cursorExpiryTimerRef.current);
+      cursorExpiryTimerRef.current = null;
+    }
   }, []);
+
+  const resetCursors = useCallback(() => {
+    if (cursorExpiryTimerRef.current !== null) {
+      window.clearInterval(cursorExpiryTimerRef.current);
+      cursorExpiryTimerRef.current = null;
+    }
+    if (Object.keys(cursorsMapRef.current).length > 0) {
+      cursorsMapRef.current = {};
+      notifyCursorListeners();
+    }
+  }, [notifyCursorListeners]);
+
+  const ensureCursorExpiryLoop = useCallback(() => {
+    if (cursorExpiryTimerRef.current !== null) return;
+    cursorExpiryTimerRef.current = window.setInterval(() => {
+      const now = Date.now();
+      const prev = cursorsMapRef.current;
+      let changed = false;
+      const next: Record<string, RemoteCursorItem> = {};
+      for (const [pid, item] of Object.entries(prev)) {
+        if (item.active && now - item.updatedAt <= CURSOR_STALE_MS) {
+          next[pid] = item;
+        } else {
+          changed = true;
+        }
+      }
+      if (Object.keys(next).length === 0 && cursorExpiryTimerRef.current !== null) {
+        window.clearInterval(cursorExpiryTimerRef.current);
+        cursorExpiryTimerRef.current = null;
+      }
+      if (changed) {
+        cursorsMapRef.current = next;
+        notifyCursorListeners();
+      }
+    }, 1000);
+  }, [notifyCursorListeners]);
 
   const disconnect = useCallback(() => {
     manualDisconnectRef.current = true;
@@ -129,14 +192,17 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
       wsRef.current = null;
     }
     boardsByKeyRef.current = {};
+    lastViewStateSentRef.current = null;
+    resetCursors();
     setSession(null);
     setRoom(null);
     setParticipants([]);
+    setViewers([]);
     setControls(DEFAULT_CONTROLS);
     setLaserPointer({ active: false, pageId: null, x: 0, y: 0 });
     setConnectionStatus('disconnected');
     setLiveError(null);
-  }, [clearTimers]);
+  }, [clearTimers, resetCursors]);
 
   const connectToRoom = useCallback((params: LiveSessionParams) => {
     manualDisconnectRef.current = false;
@@ -193,11 +259,15 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
           }
           const nextRoom = msg.room as RoomSummary;
           const nextParticipants = (msg.participants as ParticipantInfo[]) ?? [];
+          const nextViewers = (msg.viewers as ViewPresenceItem[]) ?? [];
           const nextBoards =
             (msg.boards as Record<string, Record<string, WorkSnapshot>>) ?? {};
           boardsByKeyRef.current = nextBoards;
+          lastViewStateSentRef.current = null;
+          resetCursors();
           setRoom(nextRoom);
           setParticipants(nextParticipants);
+          setViewers(nextViewers);
           setControls(nextRoom.controls);
           callbacksRef.current.onInitialRoomState({
             room: nextRoom,
@@ -210,6 +280,68 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
 
         if (msgType === 'presence_update') {
           setParticipants((msg.participants as ParticipantInfo[]) ?? []);
+          return;
+        }
+
+        if (msgType === 'view_presence') {
+          const nextViewers = (msg.viewers as ViewPresenceItem[]) ?? [];
+          setViewers(nextViewers);
+          // Prune cursors from viewers who left or switched away from the board
+          const viewerBoardById = new Map(
+            nextViewers.map((v) => [v.participantId, v.boardKey])
+          );
+          const prevCursors = cursorsMapRef.current;
+          if (Object.keys(prevCursors).length > 0) {
+            let changed = false;
+            const nextCursors: Record<string, RemoteCursorItem> = {};
+            for (const [pid, cursor] of Object.entries(prevCursors)) {
+              if (viewerBoardById.get(pid) === cursor.boardKey) {
+                nextCursors[pid] = cursor;
+              } else {
+                changed = true;
+              }
+            }
+            if (changed) {
+              cursorsMapRef.current = nextCursors;
+              notifyCursorListeners();
+            }
+          }
+          return;
+        }
+
+        if (msgType === 'cursor_move') {
+          const participantId = msg.participantId as string;
+          if (!participantId) return;
+          const active = Boolean(msg.active);
+          const pageId = (msg.pageId as string | null) ?? null;
+          const prev = cursorsMapRef.current;
+
+          if (!active || !pageId) {
+            if (prev[participantId]) {
+              const next = { ...prev };
+              delete next[participantId];
+              cursorsMapRef.current = next;
+              notifyCursorListeners();
+            }
+            return;
+          }
+
+          cursorsMapRef.current = {
+            ...prev,
+            [participantId]: {
+              participantId,
+              name: (msg.name as string) || 'Học sinh',
+              role: msg.role === 'teacher' ? 'teacher' : 'student',
+              boardKey: (msg.boardKey as string) || '',
+              pageId,
+              x: typeof msg.x === 'number' ? msg.x : 0,
+              y: typeof msg.y === 'number' ? msg.y : 0,
+              active: true,
+              updatedAt: Date.now(),
+            },
+          };
+          notifyCursorListeners();
+          ensureCursorExpiryLoop();
           return;
         }
 
@@ -314,8 +446,11 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
           manualDisconnectRef.current = true;
           clearTimers();
           boardsByKeyRef.current = {};
+          lastViewStateSentRef.current = null;
+          resetCursors();
           setRoom(null);
           setParticipants([]);
+          setViewers([]);
           setControls(DEFAULT_CONTROLS);
           setLaserPointer({ active: false, pageId: null, x: 0, y: 0 });
           setSession(null);
@@ -347,8 +482,11 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
               : 'Phòng học đã hết hạn.';
           manualDisconnectRef.current = true;
           boardsByKeyRef.current = {};
+          lastViewStateSentRef.current = null;
+          resetCursors();
           setRoom(null);
           setParticipants([]);
+          setViewers([]);
           setControls(DEFAULT_CONTROLS);
           setLaserPointer({ active: false, pageId: null, x: 0, y: 0 });
           setSession(null);
@@ -444,6 +582,51 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
     [sendMessage]
   );
 
+  const sendViewState = useCallback(
+    (state: {
+      boardKey: string;
+      pageIndex: number;
+      secondaryPageIndex?: number | null;
+    }) => {
+      const normalized = {
+        boardKey: state.boardKey,
+        pageIndex: Math.max(0, Math.floor(state.pageIndex)),
+        secondaryPageIndex:
+          typeof state.secondaryPageIndex === 'number'
+            ? Math.max(0, Math.floor(state.secondaryPageIndex))
+            : null,
+      };
+      const key = `${normalized.boardKey}:${normalized.pageIndex}:${normalized.secondaryPageIndex ?? 'none'}`;
+      if (lastViewStateSentRef.current === key) return;
+      const ws = wsRef.current;
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      lastViewStateSentRef.current = key;
+      ws.send(
+        JSON.stringify({
+          type: 'view_state',
+          ...normalized,
+        })
+      );
+    },
+    []
+  );
+
+  const sendCursorMove = useCallback(
+    (state: {
+      boardKey: string;
+      pageId: string | null;
+      x: number;
+      y: number;
+      active: boolean;
+    }) => {
+      sendMessage({
+        type: 'cursor_move',
+        ...state,
+      });
+    },
+    [sendMessage]
+  );
+
   const getCachedBoard = useCallback(
     (boardKey: string): Record<string, WorkSnapshot> => {
       return boardsByKeyRef.current[boardKey] ?? {};
@@ -456,6 +639,7 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
     connectionStatus,
     room,
     participants,
+    viewers,
     controls,
     serverClockOffsetMs,
     laserPointer,
@@ -467,6 +651,10 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
     sendAudioSync,
     sendLaserPointer,
     sendStudentStatus,
+    sendViewState,
+    sendCursorMove,
+    subscribeCursors,
+    getCursorsSnapshot,
     getCachedBoard,
   };
 }

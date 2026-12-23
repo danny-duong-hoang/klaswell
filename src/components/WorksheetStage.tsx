@@ -32,6 +32,7 @@ import type {
   LineItem,
   PinNoteItem,
   Point,
+  RemoteCursorItem,
   StampItem,
   StampKind,
   StrokeItem,
@@ -41,6 +42,7 @@ import type {
   WorkSnapshot,
   WorksheetPage,
 } from '../types';
+import { RemoteCursorsOverlay } from './RemoteCursorsOverlay';
 import {
   clampPointToWorksheet,
   clientToNaturalPoint,
@@ -105,6 +107,17 @@ interface WorksheetStageProps {
   isLaserMode?: boolean;
   laserPointer?: LaserPointerState | null;
   onLaserMove?: (state: {
+    active: boolean;
+    pageId: string;
+    x: number;
+    y: number;
+  }) => void;
+  remoteCursorsEnabled?: boolean;
+  cursorBoardKey?: string;
+  selfParticipantId?: string | null;
+  subscribeCursors?: (cb: () => void) => () => void;
+  getCursorsSnapshot?: () => Record<string, RemoteCursorItem>;
+  onCursorMove?: (state: {
     active: boolean;
     pageId: string;
     x: number;
@@ -266,6 +279,12 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
   isLaserMode = false,
   laserPointer = null,
   onLaserMove,
+  remoteCursorsEnabled = false,
+  cursorBoardKey = '',
+  selfParticipantId = null,
+  subscribeCursors,
+  getCursorsSnapshot,
+  onCursorMove,
 }) => {
   const activeTool: ToolType =
     isReadOnly || isLaserMode
@@ -1778,23 +1797,50 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
         if (isLaserMode && onLaserMove) {
           onLaserMove({ active: false, pageId: page.id, x: 0, y: 0 });
         }
+        if (remoteCursorsEnabled && onCursorMove) {
+          onCursorMove({ active: false, pageId: page.id, x: 0, y: 0 });
+        }
       }}
       onPointerDown={handleViewportPointerDown}
       onPointerMove={(e) => {
-        if (isLaserMode && onLaserMove && frameRef.current) {
-          const pt = clientToNaturalPoint(
-            e.clientX,
-            e.clientY,
-            frameRef.current.getBoundingClientRect(),
-            naturalWidth,
-            naturalHeight
-          );
-          onLaserMove({ active: true, pageId: page.id, x: pt.x, y: pt.y });
+        if ((isLaserMode && onLaserMove) || (remoteCursorsEnabled && onCursorMove)) {
+          if (frameRef.current) {
+            const pt = clientToNaturalPoint(
+              e.clientX,
+              e.clientY,
+              frameRef.current.getBoundingClientRect(),
+              naturalWidth,
+              naturalHeight
+            );
+            if (isLaserMode && onLaserMove) {
+              onLaserMove({ active: true, pageId: page.id, x: pt.x, y: pt.y });
+            } else if (remoteCursorsEnabled && onCursorMove) {
+              onCursorMove({ active: true, pageId: page.id, x: pt.x, y: pt.y });
+            }
+          }
         }
         handleViewportPointerMove(e);
       }}
-      onPointerUp={handleViewportPointerUp}
-      onPointerCancel={handleViewportPointerUp}
+      onPointerUp={(e) => {
+        if (
+          e.pointerType === 'touch' &&
+          remoteCursorsEnabled &&
+          onCursorMove
+        ) {
+          onCursorMove({ active: false, pageId: page.id, x: 0, y: 0 });
+        }
+        handleViewportPointerUp(e);
+      }}
+      onPointerCancel={(e) => {
+        if (
+          e.pointerType === 'touch' &&
+          remoteCursorsEnabled &&
+          onCursorMove
+        ) {
+          onCursorMove({ active: false, pageId: page.id, x: 0, y: 0 });
+        }
+        handleViewportPointerUp(e);
+      }}
     >
       {paneLabel && (
         <div className="pane-floating-badge" onPointerDown={() => onFocusPane?.()}>
@@ -2810,6 +2856,18 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
               }}
             />
           )}
+
+        {/* Layer 7: Isolated Live Remote Cursors Overlay */}
+        <RemoteCursorsOverlay
+          enabled={remoteCursorsEnabled}
+          boardKey={cursorBoardKey}
+          pageId={page.id}
+          naturalWidth={naturalWidth}
+          naturalHeight={naturalHeight}
+          selfParticipantId={selfParticipantId}
+          subscribeCursors={subscribeCursors}
+          getCursorsSnapshot={getCursorsSnapshot}
+        />
       </div>
     </div>
 

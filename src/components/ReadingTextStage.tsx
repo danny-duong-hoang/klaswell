@@ -16,11 +16,13 @@ import { COLOUR_PALETTE } from '../constants';
 import type {
   ColourOption,
   LaserPointerState,
+  RemoteCursorItem,
   TextAnnotationItem,
   ToolType,
   WorkSnapshot,
   WorksheetPage,
 } from '../types';
+import { RemoteCursorsOverlay } from './RemoteCursorsOverlay';
 import {
   buildAnnotatedParagraphs,
   getAnnotationTargetKey,
@@ -28,6 +30,7 @@ import {
   resolveDomRangeToBodyOffsets,
   trimSelectionOffsets,
 } from '../utils/readingTextLogic';
+import { isVeryDarkColor } from '../utils/colorUtils';
 
 type ReadingBrushMode =
   | 'select'
@@ -63,6 +66,17 @@ interface ReadingTextStageProps {
   isLaserMode?: boolean;
   laserPointer?: LaserPointerState | null;
   onLaserMove?: (state: {
+    active: boolean;
+    pageId: string;
+    x: number;
+    y: number;
+  }) => void;
+  remoteCursorsEnabled?: boolean;
+  cursorBoardKey?: string;
+  selfParticipantId?: string | null;
+  subscribeCursors?: (cb: () => void) => () => void;
+  getCursorsSnapshot?: () => Record<string, RemoteCursorItem>;
+  onCursorMove?: (state: {
     active: boolean;
     pageId: string;
     x: number;
@@ -106,6 +120,12 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
   isLaserMode = false,
   laserPointer = null,
   onLaserMove,
+  remoteCursorsEnabled = false,
+  cursorBoardKey = '',
+  selfParticipantId = null,
+  subscribeCursors,
+  getCursorsSnapshot,
+  onCursorMove,
   onEditPageContent,
 }) => {
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -182,7 +202,10 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
 
   // Prefer warm highlight colour if global selectedColour is dark black/grey
   const effectiveHighlightColor = useMemo(() => {
-    if (selectedColour.id === 'black' || selectedColour.id === 'grey') {
+    if (
+      selectedColour.id === 'grey' ||
+      isVeryDarkColor(selectedColour.swatchHex)
+    ) {
       return '#facc15';
     }
     return selectedColour.strokeHex || COLOUR_PALETTE[3].strokeHex;
@@ -426,7 +449,9 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
   };
 
   const handleCardPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!isLaserMode || !onLaserMove || !cardRef.current) return;
+    const wantsLaser = isLaserMode && Boolean(onLaserMove);
+    const wantsCursor = !wantsLaser && remoteCursorsEnabled && Boolean(onCursorMove);
+    if ((!wantsLaser && !wantsCursor) || !cardRef.current) return;
     const rect = cardRef.current.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     const nx = Math.max(
@@ -443,22 +468,40 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
         ((e.clientY - rect.top) / rect.height) * page.naturalHeight
       )
     );
-    onLaserMove({
-      active: true,
-      pageId: page.id,
-      x: nx,
-      y: ny,
-    });
+    if (wantsLaser && onLaserMove) {
+      onLaserMove({
+        active: true,
+        pageId: page.id,
+        x: nx,
+        y: ny,
+      });
+    } else if (wantsCursor && onCursorMove) {
+      onCursorMove({
+        active: true,
+        pageId: page.id,
+        x: nx,
+        y: ny,
+      });
+    }
   };
 
   const handleCardPointerLeave = () => {
-    if (!isLaserMode || !onLaserMove) return;
-    onLaserMove({
-      active: false,
-      pageId: page.id,
-      x: 0,
-      y: 0,
-    });
+    if (isLaserMode && onLaserMove) {
+      onLaserMove({
+        active: false,
+        pageId: page.id,
+        x: 0,
+        y: 0,
+      });
+    }
+    if (remoteCursorsEnabled && onCursorMove) {
+      onCursorMove({
+        active: false,
+        pageId: page.id,
+        x: 0,
+        y: 0,
+      });
+    }
   };
 
   const getTargetDisplayLabel = useCallback(
@@ -1360,6 +1403,18 @@ export const ReadingTextStage: React.FC<ReadingTextStageProps> = ({
             }}
           />
         )}
+
+        {/* Isolated Live Remote Cursors Overlay */}
+        <RemoteCursorsOverlay
+          enabled={remoteCursorsEnabled}
+          boardKey={cursorBoardKey}
+          pageId={page.id}
+          naturalWidth={page.naturalWidth}
+          naturalHeight={page.naturalHeight}
+          selfParticipantId={selfParticipantId}
+          subscribeCursors={subscribeCursors}
+          getCursorsSnapshot={getCursorsSnapshot}
+        />
       </div>
     </div>
   );

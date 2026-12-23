@@ -64,6 +64,17 @@ import {
   resolveEffectiveToolScope,
 } from './utils/toolScopeLogic';
 import { DEFAULT_TIMER_STATE, toggleTimerRunning } from './utils/timerLogic';
+import {
+  isVeryDarkColor,
+  loadRecentCustomColours,
+  pushRecentCustomColour,
+  saveRecentCustomColours,
+} from './utils/colorUtils';
+import {
+  getTargetStudentActivePageInfo,
+  getTeacherViewingMyBoardInfo,
+  resolveViewersForBoard,
+} from './utils/presenceLogic';
 import type {
   AppSettings,
   AudioAsset,
@@ -141,6 +152,10 @@ function loadSavedSettings(): AppSettings {
         typeof parsed.silentStudentInspection === 'boolean'
           ? parsed.silentStudentInspection
           : DEFAULT_APP_SETTINGS.silentStudentInspection,
+      showLiveCursors:
+        typeof parsed.showLiveCursors === 'boolean'
+          ? parsed.showLiveCursors
+          : DEFAULT_APP_SETTINGS.showLiveCursors,
     };
   } catch {
     return { ...DEFAULT_APP_SETTINGS };
@@ -174,6 +189,9 @@ export const App: React.FC = () => {
   const [selectedColour, setSelectedColour] = useState<ColourOption>(
     COLOUR_PALETTE[1]
   ); // Blue default
+  const [recentCustomColours, setRecentCustomColours] = useState<
+    ColourOption[]
+  >(() => loadRecentCustomColours());
   const [logicalBrushSize, setLogicalBrushSize] = useState<number>(22);
   const [logicalLineWidth, setLogicalLineWidth] = useState<number>(5);
   const [logicalStampSize, setLogicalStampSize] = useState<number>(20);
@@ -246,6 +264,7 @@ export const App: React.FC = () => {
   const forceReloadRoomAssetsRef = useRef<boolean>(false);
   const justEnteredRoomFromModalRef = useRef<boolean>(false);
   const lastLaserSentAtRef = useRef<number>(0);
+  const lastCursorSentAtRef = useRef<number>(0);
   const boardSyncTimersRef = useRef<Record<string, number>>({});
   const prevActiveBoardKeyRef = useRef<string>('local');
   const prevIsReadOnlyRef = useRef<boolean>(false);
@@ -399,6 +418,7 @@ export const App: React.FC = () => {
     connectionStatus: liveConnectionStatus,
     room: liveRoom,
     participants: liveParticipants,
+    viewers: liveViewers,
     controls: liveControls,
     serverClockOffsetMs,
     laserPointer: remoteLaserPointer,
@@ -410,6 +430,10 @@ export const App: React.FC = () => {
     sendAudioSync,
     sendLaserPointer,
     sendStudentStatus,
+    sendViewState,
+    sendCursorMove,
+    subscribeCursors,
+    getCursorsSnapshot,
     getCachedBoard,
   } = useClassroom({
     onInitialRoomState: ({
@@ -1087,6 +1111,130 @@ export const App: React.FC = () => {
     sendStudentStatus,
   ]);
 
+  // Report ephemeral view state (boardKey + global page indices) for live presence
+  useEffect(() => {
+    if (!liveSession || liveConnectionStatus !== 'connected') return;
+    if (activeBoardKey === 'local') return;
+
+    const leftVisiblePage = visiblePages[safeLeftIndex] ?? null;
+    const rightVisiblePage =
+      isSplitView && visiblePages.length > 1
+        ? (visiblePages[safeRightIndex] ?? null)
+        : null;
+    const focusedGlobalIdx = focusedPage
+      ? pages.findIndex((p) => p.id === focusedPage.id)
+      : leftVisiblePage
+        ? pages.findIndex((p) => p.id === leftVisiblePage.id)
+        : -1;
+    const primaryGlobalIdx = focusedGlobalIdx >= 0 ? focusedGlobalIdx : 0;
+
+    let secondaryGlobalIdx: number | null = null;
+    if (isSplitView && visiblePages.length > 1) {
+      const secondaryPage =
+        focusedSlot === 'right' ? leftVisiblePage : rightVisiblePage;
+      if (secondaryPage && secondaryPage.id !== focusedPage?.id) {
+        const idx = pages.findIndex((p) => p.id === secondaryPage.id);
+        if (idx >= 0) secondaryGlobalIdx = idx;
+      }
+    }
+
+    sendViewState({
+      boardKey: activeBoardKey,
+      pageIndex: primaryGlobalIdx,
+      secondaryPageIndex: secondaryGlobalIdx,
+    });
+  }, [
+    liveSession,
+    liveConnectionStatus,
+    activeBoardKey,
+    pages,
+    visiblePages,
+    safeLeftIndex,
+    safeRightIndex,
+    isSplitView,
+    focusedSlot,
+    focusedPage,
+    sendViewState,
+  ]);
+
+  const otherBoardViewers = useMemo(() => {
+    if (!liveSession) return [];
+    return resolveViewersForBoard(
+      liveViewers,
+      activeBoardKey,
+      liveSession.participantId
+    );
+  }, [liveSession, liveViewers, activeBoardKey]);
+
+  const hasRemoteViewerOnActiveBoard = otherBoardViewers.length > 0;
+
+  const focusedGlobalPageIndex = useMemo(() => {
+    if (!focusedPage) return 0;
+    const idx = pages.findIndex((p) => p.id === focusedPage.id);
+    return idx >= 0 ? idx : focusedPageIndex;
+  }, [pages, focusedPage, focusedPageIndex]);
+
+  const secondaryGlobalPageIndex = useMemo(() => {
+    if (!isSplitView || visiblePages.length <= 1) return null;
+    const otherSlotPage =
+      focusedSlot === 'right'
+        ? visiblePages[safeLeftIndex]
+        : visiblePages[safeRightIndex];
+    if (!otherSlotPage || otherSlotPage.id === focusedPage?.id) return null;
+    const idx = pages.findIndex((p) => p.id === otherSlotPage.id);
+    return idx >= 0 ? idx : null;
+  }, [
+    isSplitView,
+    visiblePages,
+    focusedSlot,
+    safeLeftIndex,
+    safeRightIndex,
+    focusedPage?.id,
+    pages,
+  ]);
+
+  const studentActivePageInfo = useMemo(() => {
+    if (!liveSession) return null;
+    return getTargetStudentActivePageInfo({
+      role: liveSession.role,
+      activeBoardKey,
+      teacherPageIndex: focusedGlobalPageIndex,
+      teacherSecondaryPageIndex: secondaryGlobalPageIndex,
+      participants: liveParticipants,
+      viewers: liveViewers,
+    });
+  }, [
+    liveSession,
+    activeBoardKey,
+    focusedGlobalPageIndex,
+    secondaryGlobalPageIndex,
+    liveParticipants,
+    liveViewers,
+  ]);
+
+  const teacherViewingMyBoardInfo = useMemo(() => {
+    if (!liveSession) return null;
+    return getTeacherViewingMyBoardInfo({
+      role: liveSession.role,
+      selfParticipantId: liveSession.participantId,
+      activeBoardKey,
+      viewers: liveViewers,
+    });
+  }, [liveSession, activeBoardKey, liveViewers]);
+
+  // Avoid showing duplicate inline chips for the student/teacher already highlighted by dedicated status pills
+  const extraBoardViewers = useMemo(() => {
+    return otherBoardViewers.filter((v) => {
+      if (studentActivePageInfo && v.participantId === studentActivePageInfo.studentId) {
+        return false;
+      }
+      if (teacherViewingMyBoardInfo && v.role === 'teacher') {
+        return false;
+      }
+      return true;
+    });
+  }, [otherBoardViewers, studentActivePageInfo, teacherViewingMyBoardInfo]);
+
   const handleEnterStudentFullscreen = useCallback(() => {
     if (focusedPage && editingTextId) {
       setEditingTextId(null);
@@ -1427,17 +1575,32 @@ export const App: React.FC = () => {
       }
       setSelectedEntity(null);
       setIsSpaceHeld(false);
-      // Switch to bright Yellow automatically if choosing Highlighter while Black/Grey is selected
+      // Switch to bright Yellow automatically if choosing Highlighter while Black/Grey/very dark colour is selected
       if (
         nextTool === 'highlighter' &&
-        (selectedColour.id === 'black' || selectedColour.id === 'grey')
+        (selectedColour.id === 'grey' ||
+          isVeryDarkColor(selectedColour.swatchHex))
       ) {
         setSelectedColour(COLOUR_PALETTE[3]); // Yellow
       }
       setActiveTool(nextTool);
     },
-    [focusedPage, editingTextId, flushPendingGesture, selectedColour.id]
+    [
+      focusedPage,
+      editingTextId,
+      flushPendingGesture,
+      selectedColour.id,
+      selectedColour.swatchHex,
+    ]
   );
+
+  const handleCommitCustomColour = useCallback((colour: ColourOption) => {
+    setRecentCustomColours((prev) => {
+      const next = pushRecentCustomColour(prev, colour);
+      saveRecentCustomColours(next);
+      return next;
+    });
+  }, []);
 
   const effectiveTool: ToolType =
     isSpaceHeld && settings.spacebarPan ? 'pan' : activeTool;
@@ -2038,6 +2201,32 @@ export const App: React.FC = () => {
     [sendLaserPointer]
   );
 
+  const handleCursorMove = useCallback(
+    (state: { active: boolean; pageId: string; x: number; y: number }) => {
+      if (!liveSession || liveConnectionStatus !== 'connected') return;
+      if (!settings.showLiveCursors || !hasRemoteViewerOnActiveBoard) return;
+      const now = Date.now();
+      if (!state.active || now - lastCursorSentAtRef.current >= 80) {
+        lastCursorSentAtRef.current = now;
+        sendCursorMove({
+          boardKey: activeBoardKey,
+          pageId: state.pageId,
+          x: state.x,
+          y: state.y,
+          active: state.active,
+        });
+      }
+    },
+    [
+      liveSession,
+      liveConnectionStatus,
+      settings.showLiveCursors,
+      hasRemoteViewerOnActiveBoard,
+      activeBoardKey,
+      sendCursorMove,
+    ]
+  );
+
   const activeTimerState: ClassroomTimerState = liveSession
     ? (liveControls.timer ?? DEFAULT_TIMER_STATE)
     : localTimerState;
@@ -2166,6 +2355,25 @@ export const App: React.FC = () => {
           isLaserMode={liveSession?.role === 'teacher' && isLaserMode}
           laserPointer={liveSession ? activeLaser : null}
           onLaserMove={handleLaserMove}
+          remoteCursorsEnabled={Boolean(
+            liveSession &&
+              liveConnectionStatus === 'connected' &&
+              settings.showLiveCursors
+          )}
+          cursorBoardKey={paneBoardKey}
+          selfParticipantId={liveSession?.participantId ?? null}
+          subscribeCursors={subscribeCursors}
+          getCursorsSnapshot={getCursorsSnapshot}
+          onCursorMove={
+            !compareOptions &&
+            liveSession &&
+            liveConnectionStatus === 'connected' &&
+            settings.showLiveCursors &&
+            hasRemoteViewerOnActiveBoard &&
+            !(liveSession.role === 'teacher' && isLaserMode)
+              ? handleCursorMove
+              : undefined
+          }
           onEditPageContent={
             canEditDoc
               ? () => {
@@ -2223,6 +2431,25 @@ export const App: React.FC = () => {
         isLaserMode={liveSession?.role === 'teacher' && isLaserMode}
         laserPointer={liveSession ? activeLaser : null}
         onLaserMove={handleLaserMove}
+        remoteCursorsEnabled={Boolean(
+          liveSession &&
+            liveConnectionStatus === 'connected' &&
+            settings.showLiveCursors
+        )}
+        cursorBoardKey={paneBoardKey}
+        selfParticipantId={liveSession?.participantId ?? null}
+        subscribeCursors={subscribeCursors}
+        getCursorsSnapshot={getCursorsSnapshot}
+        onCursorMove={
+          !compareOptions &&
+          liveSession &&
+          liveConnectionStatus === 'connected' &&
+          settings.showLiveCursors &&
+          hasRemoteViewerOnActiveBoard &&
+          !(liveSession.role === 'teacher' && isLaserMode)
+            ? handleCursorMove
+            : undefined
+        }
       />
     );
   };
@@ -2724,6 +2951,19 @@ export const App: React.FC = () => {
             onChangePageEngine={handleChangePageEngine}
             onApplyEngineToAllPages={handleApplyEngineToAllPages}
             onRemovePage={handleRemovePage}
+            studentActivePage={studentActivePageInfo}
+            teacherViewingMyBoard={teacherViewingMyBoardInfo}
+            otherViewers={extraBoardViewers}
+            onJumpToGlobalPageIndex={(globalIdx) => {
+              const visIdx = mapGlobalPageIndexToVisibleIndex(
+                pages,
+                visiblePages,
+                globalIdx
+              );
+              if (visIdx >= 0) {
+                handleSelectActivePage(visIdx);
+              }
+            }}
           />
 
           {!hideStudentToolbars ? (
@@ -2737,6 +2977,8 @@ export const App: React.FC = () => {
               }
               selectedColour={selectedColour}
               onSelectColour={handleSelectColour}
+              recentCustomColours={recentCustomColours}
+              onCommitCustomColour={handleCommitCustomColour}
               logicalBrushSize={logicalBrushSize}
               onChangeBrushSize={setLogicalBrushSize}
               logicalLineWidth={logicalLineWidth}
@@ -2894,6 +3136,8 @@ export const App: React.FC = () => {
                 activeTool={effectiveTool}
                 selectedColour={selectedColour}
                 onSelectColour={handleSelectColour}
+                recentCustomColours={recentCustomColours}
+                onCommitCustomColour={handleCommitCustomColour}
                 logicalBrushSize={logicalBrushSize}
                 onChangeBrushSize={setLogicalBrushSize}
                 logicalLineWidth={logicalLineWidth}

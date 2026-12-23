@@ -105,6 +105,20 @@ interface SocketAttachment {
   role: 'teacher' | 'student';
   participantId: string;
   name: string;
+  viewBoardKey?: string;
+  viewPageIndex?: number;
+  viewSecondaryPageIndex?: number | null;
+  viewUpdatedAt?: number;
+}
+
+interface ViewPresenceItem {
+  participantId: string;
+  name: string;
+  role: 'teacher' | 'student';
+  boardKey: string;
+  pageIndex: number;
+  secondaryPageIndex: number | null;
+  updatedAt: number;
 }
 
 type RoomMetaRow = {
@@ -255,6 +269,7 @@ async function mapWithConcurrency<T, R>(
 
 export class ClassroomRoom extends DurableObject<Env> {
   private sql: SqlStorage;
+  private lastCursorAtByParticipant = new Map<string, number>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -614,6 +629,42 @@ export class ClassroomRoom extends DurableObject<Env> {
     });
   }
 
+  private listViewPresence(exceptWs?: WebSocket): ViewPresenceItem[] {
+    const byParticipant = new Map<string, ViewPresenceItem>();
+    for (const ws of this.ctx.getWebSockets()) {
+      if (ws === exceptWs) continue;
+      if (typeof ws.readyState === 'number' && ws.readyState !== WebSocket.OPEN) {
+        continue;
+      }
+      const att = ws.deserializeAttachment() as SocketAttachment | null;
+      if (!att?.participantId || !att.viewBoardKey) continue;
+      const item: ViewPresenceItem = {
+        participantId: att.participantId,
+        name: att.name,
+        role: att.role,
+        boardKey: att.viewBoardKey,
+        pageIndex: att.viewPageIndex ?? 0,
+        secondaryPageIndex: att.viewSecondaryPageIndex ?? null,
+        updatedAt: att.viewUpdatedAt ?? 0,
+      };
+      const existing = byParticipant.get(att.participantId);
+      if (!existing || item.updatedAt >= existing.updatedAt) {
+        byParticipant.set(att.participantId, item);
+      }
+    }
+    return Array.from(byParticipant.values());
+  }
+
+  private broadcastViewPresence(exceptWs?: WebSocket): void {
+    this.broadcastAll(
+      {
+        type: 'view_presence',
+        viewers: this.listViewPresence(exceptWs),
+      },
+      exceptWs
+    );
+  }
+
   async exists(): Promise<boolean> {
     return this.getRoomMeta() !== null;
   }
@@ -944,6 +995,7 @@ export class ClassroomRoom extends DurableObject<Env> {
         serverTime: Date.now(),
         room: this.buildRoomSummary(meta),
         participants: this.listParticipants(),
+        viewers: this.listViewPresence(),
         boards: this.getBoardsMap(visibleBoardKeys),
       };
 
@@ -1745,6 +1797,120 @@ export class ClassroomRoom extends DurableObject<Env> {
       return;
     }
 
+    if (msgType === 'view_state') {
+      const controls = this.getControls(meta);
+      const rawBoardKey =
+        typeof msg.boardKey === 'string'
+          ? msg.boardKey.trim().slice(0, 80)
+          : '';
+      let effectiveBoardKey = rawBoardKey;
+
+      if (attachment.role === 'student') {
+        if (controls.collaborationMode === 'shared') {
+          effectiveBoardKey = 'shared';
+        } else if (controls.spotlightBoardKey) {
+          effectiveBoardKey = controls.spotlightBoardKey;
+        } else if (
+          !controls.peerViewEnabled &&
+          !controls.peerGradingEnabled
+        ) {
+          effectiveBoardKey = attachment.participantId;
+        } else if (!effectiveBoardKey || effectiveBoardKey === 'teacher') {
+          effectiveBoardKey = attachment.participantId;
+        }
+      } else if (!effectiveBoardKey) {
+        effectiveBoardKey =
+          controls.collaborationMode === 'shared' ? 'shared' : 'teacher';
+      }
+
+      const nextPageIndex =
+        typeof msg.pageIndex === 'number' && Number.isFinite(msg.pageIndex)
+          ? Math.max(0, Math.floor(msg.pageIndex))
+          : 0;
+      const nextSecondaryPageIndex =
+        typeof msg.secondaryPageIndex === 'number' &&
+        Number.isFinite(msg.secondaryPageIndex)
+          ? Math.max(0, Math.floor(msg.secondaryPageIndex))
+          : null;
+
+      if (
+        attachment.viewBoardKey === effectiveBoardKey &&
+        (attachment.viewPageIndex ?? 0) === nextPageIndex &&
+        (attachment.viewSecondaryPageIndex ?? null) === nextSecondaryPageIndex
+      ) {
+        return;
+      }
+
+      const updatedAttachment: SocketAttachment = {
+        ...attachment,
+        viewBoardKey: effectiveBoardKey,
+        viewPageIndex: nextPageIndex,
+        viewSecondaryPageIndex: nextSecondaryPageIndex,
+        viewUpdatedAt: Date.now(),
+      };
+      ws.serializeAttachment(updatedAttachment);
+      this.broadcastViewPresence();
+      return;
+    }
+
+    if (msgType === 'cursor_move') {
+      const now = Date.now();
+      const active = Boolean(msg.active);
+      if (active) {
+        const lastAt =
+          this.lastCursorAtByParticipant.get(attachment.participantId) ?? 0;
+        if (now - lastAt < 40) {
+          return;
+        }
+        this.lastCursorAtByParticipant.set(attachment.participantId, now);
+      }
+
+      const boardKey =
+        attachment.viewBoardKey ??
+        (attachment.role === 'teacher' ? 'teacher' : attachment.participantId);
+      const pageId =
+        typeof msg.pageId === 'string' ? msg.pageId.slice(0, 120) : null;
+      const x =
+        typeof msg.x === 'number' && Number.isFinite(msg.x) ? msg.x : 0;
+      const y =
+        typeof msg.y === 'number' && Number.isFinite(msg.y) ? msg.y : 0;
+
+      // Targeted forwarding: only send to peers currently viewing this exact boardKey
+      let payloadText: string | null = null;
+      for (const peer of this.ctx.getWebSockets()) {
+        if (peer === ws) continue;
+        if (
+          typeof peer.readyState === 'number' &&
+          peer.readyState !== WebSocket.OPEN
+        ) {
+          continue;
+        }
+        const peerAtt = peer.deserializeAttachment() as SocketAttachment | null;
+        if (!peerAtt || peerAtt.viewBoardKey !== boardKey) continue;
+
+        if (payloadText === null) {
+          payloadText = JSON.stringify({
+            type: 'cursor_move',
+            participantId: attachment.participantId,
+            name: attachment.name,
+            role: attachment.role,
+            boardKey,
+            pageId,
+            x,
+            y,
+            active,
+            updatedAt: now,
+          });
+        }
+        try {
+          peer.send(payloadText);
+        } catch {
+          // Ignore stale socket
+        }
+      }
+      return;
+    }
+
     if (msgType === 'student_status') {
       if (attachment.role !== 'student') return;
       const now = Date.now();
@@ -1769,21 +1935,31 @@ export class ClassroomRoom extends DurableObject<Env> {
   }
 
   async webSocketClose(ws: WebSocket): Promise<void> {
+    const att = ws.deserializeAttachment() as SocketAttachment | null;
+    if (att?.participantId) {
+      this.lastCursorAtByParticipant.delete(att.participantId);
+    }
     try {
       ws.close();
     } catch {
       // Already closed
     }
     this.broadcastPresence();
+    this.broadcastViewPresence(ws);
   }
 
   async webSocketError(ws: WebSocket): Promise<void> {
+    const att = ws.deserializeAttachment() as SocketAttachment | null;
+    if (att?.participantId) {
+      this.lastCursorAtByParticipant.delete(att.participantId);
+    }
     try {
       ws.close(1011, 'Socket error');
     } catch {
       // Ignore
     }
     this.broadcastPresence();
+    this.broadcastViewPresence(ws);
   }
 }
 
