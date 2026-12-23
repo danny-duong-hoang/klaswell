@@ -19,10 +19,16 @@ import {
   UserCheck,
   Users,
   Volume2,
+  Wrench,
 } from 'lucide-react';
 import type { LiveRole, ParticipantInfo, RoomControls } from '../types';
 import type { ConnectionStatus } from '../hooks/useClassroom';
 import { getPeerDisplayLabel } from '../utils/peerClassroomLogic';
+import {
+  ALL_WORKSHEET_TOOLS,
+  resolveEffectiveToolScope,
+  sanitizeAllowedToolsByStudent,
+} from '../utils/toolScopeLogic';
 
 interface LiveClassroomBarProps {
   roomCode: string;
@@ -46,6 +52,7 @@ interface LiveClassroomBarProps {
   onToggleLockDrawing: () => void;
   onTogglePageLock: () => void;
   onOpenPageScopeModal?: () => void;
+  onOpenToolScopeModal?: (targetId?: string) => void;
   onOpenPeerViewModal?: () => void;
   onOpenPeerGradingModal?: () => void;
   studentViewedBoardKey?: string;
@@ -85,6 +92,7 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
   onToggleLockDrawing,
   onTogglePageLock,
   onOpenPageScopeModal,
+  onOpenToolScopeModal,
   onOpenPeerViewModal,
   onOpenPeerGradingModal,
   studentViewedBoardKey = 'self',
@@ -112,6 +120,19 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
     ? students.find((p) => p.id === controls.spotlightBoardKey) ?? null
     : null;
   const spotlightName = spotlightStudent?.name || 'Học sinh';
+
+  const toolScopeInfo = resolveEffectiveToolScope({
+    role,
+    selfParticipantId,
+    controls,
+  });
+  const perStudentToolMap = sanitizeAllowedToolsByStudent(
+    controls.allowedToolsByStudent
+  );
+  const perStudentToolCount = Object.keys(perStudentToolMap).length;
+  const classToolsCount = Array.isArray(controls.allowedTools)
+    ? controls.allowedTools.length
+    : null;
 
   const handleCopyLink = async () => {
     const url = `${window.location.origin}/?room=${roomCode}`;
@@ -223,6 +244,29 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
                   {Array.isArray(controls.allowedPageIds)
                     ? `Trang HS: ${visiblePagesCount}/${totalPagesCount}`
                     : 'Trang HS: Tất cả'}
+                </span>
+              </button>
+            )}
+
+            {onOpenToolScopeModal && (
+              <button
+                type="button"
+                className={`live-chip-btn ${
+                  toolScopeInfo.hasAnyRoomRestriction ? 'is-warning' : ''
+                }`}
+                data-testid="btn-live-tool-scope"
+                onClick={() => onOpenToolScopeModal('class')}
+                title="Giới hạn công cụ vẽ/viết cho cả lớp hoặc cấp riêng từng học sinh"
+              >
+                <Wrench size={14} />
+                <span>
+                  {classToolsCount !== null
+                    ? `Công cụ HS: ${classToolsCount}/${ALL_WORKSHEET_TOOLS.length}${
+                        perStudentToolCount > 0 ? ` (+${perStudentToolCount})` : ''
+                      }`
+                    : perStudentToolCount > 0
+                      ? `Công cụ HS: Riêng (${perStudentToolCount} HS)`
+                      : 'Công cụ HS: Tất cả'}
                 </span>
               </button>
             )}
@@ -344,6 +388,19 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
                   <span>Phạm vi: {visiblePagesCount} trang</span>
                 </span>
               )}
+            {toolScopeInfo.effectiveTools && (
+              <span
+                className="live-status-pill is-info"
+                data-testid="student-tool-scope-badge"
+              >
+                <Wrench size={13} />
+                <span>
+                  {toolScopeInfo.isCustomForStudent
+                    ? `Công cụ riêng: ${toolScopeInfo.effectiveTools.length}/${ALL_WORKSHEET_TOOLS.length}`
+                    : `Công cụ: ${toolScopeInfo.effectiveTools.length}/${ALL_WORKSHEET_TOOLS.length}`}
+                </span>
+              </span>
+            )}
             {controls.spotlightBoardKey && (
               <span
                 className="live-status-pill is-spotlight"
@@ -597,6 +654,7 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
               students.map((st) => {
                 const isViewing = activeBoardKey === st.id;
                 const isSpotlighted = controls.spotlightBoardKey === st.id;
+                const studentCustomTools = perStudentToolMap[st.id];
                 return (
                   <div key={st.id} className="roster-student-wrap">
                     <button
@@ -617,6 +675,16 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
                       <span className="roster-page-tag">
                         P.{st.currentPageIndex + 1}
                       </span>
+                      {studentCustomTools && (
+                        <span
+                          className="roster-tool-tag"
+                          data-testid={`roster-tool-tag-${st.id}`}
+                          title={`Đang cấp riêng ${studentCustomTools.length}/${ALL_WORKSHEET_TOOLS.length} công cụ`}
+                        >
+                          <Wrench size={10} />
+                          {studentCustomTools.length}
+                        </span>
+                      )}
                       {st.submittedAt && (
                         <span className="roster-submitted-tag">Đã nộp</span>
                       )}
@@ -624,6 +692,21 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
                         <span className="roster-spotlight-tag">Đang chiếu</span>
                       )}
                     </button>
+
+                    {isViewing && onOpenToolScopeModal && (
+                      <button
+                        type="button"
+                        className={`roster-spotlight-btn ${
+                          studentCustomTools ? 'is-active' : ''
+                        }`}
+                        data-testid={`btn-student-tools-${st.id}`}
+                        onClick={() => onOpenToolScopeModal(st.id)}
+                        title={`Cấp công cụ riêng cho ${st.name}`}
+                      >
+                        <Wrench size={12} />
+                        <span>Công cụ</span>
+                      </button>
+                    )}
 
                     {isViewing && controls.collaborationMode === 'individual' && (
                       <button

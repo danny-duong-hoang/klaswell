@@ -29,6 +29,7 @@ import { ReadingTextStage } from './components/ReadingTextStage';
 import { SettingsModal } from './components/SettingsModal';
 import { StudentToolbar } from './components/StudentToolbar';
 import { TeacherPanel } from './components/TeacherPanel';
+import { ToolScopeModal } from './components/ToolScopeModal';
 import { VerticalToolSidebar } from './components/VerticalToolSidebar';
 import { WorksheetStage, type SelectedEntity } from './components/WorksheetStage';
 import {
@@ -56,6 +57,10 @@ import {
   getPeerDisplayLabel,
   getStudentPeerAccess,
 } from './utils/peerClassroomLogic';
+import {
+  pickFallbackTool,
+  resolveEffectiveToolScope,
+} from './utils/toolScopeLogic';
 import type {
   AppSettings,
   AudioAsset,
@@ -197,6 +202,9 @@ export const App: React.FC = () => {
   });
   const [showLiveModal, setShowLiveModal] = useState<boolean>(false);
   const [showPageScopeModal, setShowPageScopeModal] = useState<boolean>(false);
+  const [showToolScopeModal, setShowToolScopeModal] = useState<boolean>(false);
+  const [toolScopeInitialTargetId, setToolScopeInitialTargetId] =
+    useState<string>('class');
   const [showPeerViewModal, setShowPeerViewModal] = useState<boolean>(false);
   const [showPeerGradingModal, setShowPeerGradingModal] = useState<boolean>(false);
   const [studentViewedBoardKey, setStudentViewedBoardKey] = useState<string>('self');
@@ -886,18 +894,22 @@ export const App: React.FC = () => {
         )
       : null;
 
+  const toolScopeResolution = resolveEffectiveToolScope({
+    role: liveSession?.role,
+    selfParticipantId: liveSession?.participantId,
+    controls: liveControls,
+    peerAllowedToolsOverride: peerAccess.allowedToolsOverride,
+  });
+
   useEffect(() => {
-    const allowed = peerAccess.allowedToolsOverride;
+    const allowed = toolScopeResolution.effectiveTools;
     if (!allowed || allowed.length === 0) return;
     if (!allowed.includes(activeTool)) {
-      const preferred: ToolType = allowed.includes('tick')
-        ? 'tick'
-        : allowed.includes('note')
-          ? 'note'
-          : allowed[0];
-      setActiveTool(preferred);
+      setEditingTextId(null);
+      setSelectedEntity(null);
+      setActiveTool(pickFallbackTool(activeTool, allowed));
     }
-  }, [peerAccess.allowedToolsOverride, activeTool]);
+  }, [toolScopeResolution.effectiveTools, activeTool]);
 
   const spotlightStudentName = liveControls.spotlightBoardKey
     ? liveParticipants.find((p) => p.id === liveControls.spotlightBoardKey)?.name ??
@@ -2480,6 +2492,14 @@ export const App: React.FC = () => {
               ? () => setShowPageScopeModal(true)
               : undefined
           }
+          onOpenToolScopeModal={
+            liveSession.role === 'teacher'
+              ? (targetId = 'class') => {
+                  setToolScopeInitialTargetId(targetId);
+                  setShowToolScopeModal(true);
+                }
+              : undefined
+          }
           onOpenPeerViewModal={
             liveSession.role === 'teacher'
               ? () => setShowPeerViewModal(true)
@@ -2656,7 +2676,7 @@ export const App: React.FC = () => {
               }
               isStudentFullscreen={isStudentFullscreen}
               onExitStudentFullscreen={handleExitStudentFullscreen}
-              allowedToolsOverride={peerAccess.allowedToolsOverride}
+              allowedToolsOverride={toolScopeResolution.effectiveTools}
               hideClearAll={peerAccess.hideClearAll}
             />
           ) : (
@@ -3053,6 +3073,17 @@ export const App: React.FC = () => {
           sendTeacherControls({ allowedPageIds: nextAllowedIds })
         }
         onClose={() => setShowPageScopeModal(false)}
+      />
+
+      {/* Student Tool Permissions Modal (Class-wide & Per-student) */}
+      <ToolScopeModal
+        isOpen={showToolScopeModal}
+        initialTargetId={toolScopeInitialTargetId}
+        students={studentParticipantsOnly}
+        allowedTools={liveControls.allowedTools}
+        allowedToolsByStudent={liveControls.allowedToolsByStudent}
+        onSaveToolScope={(patch) => sendTeacherControls(patch)}
+        onClose={() => setShowToolScopeModal(false)}
       />
 
       {/* Peer View & Comparison Settings Modal */}

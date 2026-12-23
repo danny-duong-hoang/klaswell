@@ -247,6 +247,10 @@ export interface RoomControls {
   peerGradingAnonymous?: boolean;
   /** Map of reviewer participantId -> target student participantId */
   peerGradingAssignments?: Record<string, string>;
+  /** Class-wide student worksheet tool restriction (null/undefined = follow page engine preset) */
+  allowedTools?: ToolType[] | null;
+  /** Per-student worksheet tool overrides (overrides class-wide allowedTools for specific students) */
+  allowedToolsByStudent?: Record<string, ToolType[]>;
 }
 
 export interface AudioPlaybackState {

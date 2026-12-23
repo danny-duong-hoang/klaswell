@@ -67,6 +67,8 @@ const DEFAULT_CONTROLS: RoomControls = {
   peerGradingEnabled: false,
   peerGradingAnonymous: false,
   peerGradingAssignments: {},
+  allowedTools: null,
+  allowedToolsByStudent: {},
 };
 
 export function useClassroom(callbacks: UseClassroomCallbacks) {

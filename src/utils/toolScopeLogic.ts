@@ -1,0 +1,176 @@
+import type { LiveRole, RoomControls, ToolType } from '../types';
+
+export const ALL_WORKSHEET_TOOLS: ToolType[] = [
+  'colour',
+  'line',
+  'text',
+  'letter',
+  'tick',
+  'cross',
+  'circle',
+  'highlighter',
+  'note',
+  'eraser',
+  'pan',
+];
+
+export interface ToolPresetDefinition {
+  id: string;
+  label: string;
+  tools: ToolType[] | null;
+}
+
+export const TOOL_SCOPE_PRESETS: ToolPresetDefinition[] = [
+  {
+    id: 'all',
+    label: 'Mở tất cả (11 công cụ)',
+    tools: null,
+  },
+  {
+    id: 'colour-write',
+    label: 'Tô màu & Viết',
+    tools: ['colour', 'text', 'eraser', 'pan'],
+  },
+  {
+    id: 'draw-lines',
+    label: 'Nối dây',
+    tools: ['line', 'pan'],
+  },
+  {
+    id: 'write-fill',
+    label: 'Điền từ / Chữ',
+    tools: ['text', 'letter', 'eraser', 'pan'],
+  },
+  {
+    id: 'tick-circle',
+    label: 'Tick / Khoanh đáp án',
+    tools: ['tick', 'cross', 'circle', 'pan'],
+  },
+];
+
+const VALID_TOOL_SET = new Set<string>(ALL_WORKSHEET_TOOLS);
+
+/**
+ * Normalizes an optional tool whitelist, preserving canonical ALL_WORKSHEET_TOOLS order.
+ * Returns null if raw is null/undefined (meaning unrestricted).
+ */
+export function normalizeAllowedTools(
+  raw: unknown
+): ToolType[] | null {
+  if (raw === null || raw === undefined) return null;
+  if (!Array.isArray(raw)) return null;
+
+  const picked = new Set<ToolType>();
+  for (const item of raw) {
+    if (typeof item === 'string' && VALID_TOOL_SET.has(item.trim())) {
+      picked.add(item.trim() as ToolType);
+    }
+  }
+  return ALL_WORKSHEET_TOOLS.filter((tool) => picked.has(tool));
+}
+
+/**
+ * Sanitizes per-student tool override map; drops invalid student IDs or empty/null entries.
+ */
+export function sanitizeAllowedToolsByStudent(
+  raw: unknown
+): Record<string, ToolType[]> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const result: Record<string, ToolType[]> = {};
+  for (const [sid, list] of Object.entries(raw)) {
+    const cleanId = sid.trim();
+    if (!cleanId) continue;
+    const normalized = normalizeAllowedTools(list);
+    if (normalized && normalized.length > 0) {
+      result[cleanId] = normalized;
+    }
+  }
+  return result;
+}
+
+export interface ResolvedStudentToolScope {
+  /** Final tool list override for StudentToolbar, or null if unrestricted */
+  effectiveTools: ToolType[] | null;
+  /** True when the list comes from this student's individual override rather than class-wide */
+  isCustomForStudent: boolean;
+  /** True when either class-wide or per-student restrictions exist anywhere in the room */
+  hasAnyRoomRestriction: boolean;
+}
+
+/**
+ * Computes effective drawing/writing tool permissions for a participant:
+ * - Teachers and offline sessions are never restricted (`null`).
+ * - Active peer review tool restrictions (peer grading / notes-only) take precedence on peer boards.
+ * - Otherwise, per-student override (`allowedToolsByStudent[id]`) wins over class-wide `allowedTools`.
+ */
+export function resolveEffectiveToolScope(params: {
+  role: LiveRole | null | undefined;
+  selfParticipantId: string | null | undefined;
+  controls: RoomControls;
+  peerAllowedToolsOverride?: ToolType[] | null;
+}): ResolvedStudentToolScope {
+  const { role, selfParticipantId, controls, peerAllowedToolsOverride } = params;
+
+  const classTools = normalizeAllowedTools(controls.allowedTools);
+  const perStudentMap = sanitizeAllowedToolsByStudent(
+    controls.allowedToolsByStudent
+  );
+  const hasPerStudentOverrides = Object.keys(perStudentMap).length > 0;
+  const hasAnyRoomRestriction = Boolean(classTools || hasPerStudentOverrides);
+
+  if (role !== 'student' || !selfParticipantId) {
+    return {
+      effectiveTools: null,
+      isCustomForStudent: false,
+      hasAnyRoomRestriction,
+    };
+  }
+
+  if (peerAllowedToolsOverride && peerAllowedToolsOverride.length > 0) {
+    return {
+      effectiveTools: peerAllowedToolsOverride,
+      isCustomForStudent: false,
+      hasAnyRoomRestriction,
+    };
+  }
+
+  const studentSpecific = perStudentMap[selfParticipantId];
+  if (studentSpecific && studentSpecific.length > 0) {
+    return {
+      effectiveTools: studentSpecific,
+      isCustomForStudent: true,
+      hasAnyRoomRestriction,
+    };
+  }
+
+  if (classTools && classTools.length > 0) {
+    return {
+      effectiveTools: classTools,
+      isCustomForStudent: false,
+      hasAnyRoomRestriction,
+    };
+  }
+
+  return {
+    effectiveTools: null,
+    isCustomForStudent: false,
+    hasAnyRoomRestriction,
+  };
+}
+
+/**
+ * Picks a valid fallback tool when the current activeTool is no longer allowed.
+ */
+export function pickFallbackTool(
+  currentTool: ToolType,
+  allowedTools: ToolType[] | null
+): ToolType {
+  if (!allowedTools || allowedTools.length === 0) return currentTool;
+  if (allowedTools.includes(currentTool)) return currentTool;
+  if (allowedTools.includes('text')) return 'text';
+  if (allowedTools.includes('tick')) return 'tick';
+  if (allowedTools.includes('colour')) return 'colour';
+  if (allowedTools.includes('line')) return 'line';
+  if (allowedTools.includes('note')) return 'note';
+  return allowedTools[0];
+}

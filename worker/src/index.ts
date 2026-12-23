@@ -36,6 +36,8 @@ export interface RoomControls {
   peerGradingEnabled?: boolean;
   peerGradingAnonymous?: boolean;
   peerGradingAssignments?: Record<string, string>;
+  allowedTools?: string[] | null;
+  allowedToolsByStudent?: Record<string, string[]>;
 }
 
 export interface AudioPlaybackState {
@@ -120,6 +122,8 @@ const DEFAULT_CONTROLS: RoomControls = {
   peerGradingEnabled: false,
   peerGradingAnonymous: false,
   peerGradingAssignments: {},
+  allowedTools: null,
+  allowedToolsByStudent: {},
 };
 
 const DEFAULT_AUDIO_PLAYBACK: AudioPlaybackState = {
@@ -1523,6 +1527,51 @@ export class ClassroomRoom extends DurableObject<Env> {
                 ) as Array<[string, string]>
               )
             : (current.peerGradingAssignments ?? {}),
+        allowedTools:
+          patch.allowedTools === null
+            ? null
+            : Array.isArray(patch.allowedTools)
+              ? Array.from(
+                  new Set(
+                    patch.allowedTools
+                      .filter(
+                        (t): t is string =>
+                          typeof t === 'string' && t.trim().length > 0
+                      )
+                      .map((t) => t.trim())
+                  )
+                )
+              : (current.allowedTools ?? null),
+        allowedToolsByStudent:
+          patch.allowedToolsByStudent &&
+          typeof patch.allowedToolsByStudent === 'object' &&
+          !Array.isArray(patch.allowedToolsByStudent)
+            ? Object.fromEntries(
+                Object.entries(
+                  patch.allowedToolsByStudent as Record<string, unknown>
+                )
+                  .map(([sid, tools]) => {
+                    const cleanSid = sid.trim();
+                    const cleanTools = Array.isArray(tools)
+                      ? Array.from(
+                          new Set(
+                            tools
+                              .filter(
+                                (t): t is string =>
+                                  typeof t === 'string' && t.trim().length > 0
+                              )
+                              .map((t) => t.trim())
+                          )
+                        )
+                      : [];
+                    return [cleanSid, cleanTools] as const;
+                  })
+                  .filter(
+                    ([cleanSid, cleanTools]) =>
+                      cleanSid.length > 0 && cleanTools.length > 0
+                  )
+              )
+            : (current.allowedToolsByStudent ?? {}),
       };
 
       this.sql.exec(

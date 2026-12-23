@@ -5277,3 +5277,144 @@ textarea {
   align-items: center;
   gap: 8px;
 }
+
+/* =========================================================
+   Tool Scope Modal (Class-wide & Per-student tools)
+   ========================================================= */
+
+.tool-scope-modal-card {
+  width: min(620px, 95vw);
+  max-width: 620px;
+  max-height: min(90vh, 760px);
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  overflow: hidden;
+}
+
+.tool-scope-target-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #f8fafc;
+  border: 1.5px solid #e2e8f0;
+}
+
+.tool-scope-target-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.tool-scope-target-select {
+  flex: 1 1 220px;
+  min-width: 180px;
+}
+
+.tool-scope-inherit-note {
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1e40af;
+  font-size: 0.82rem;
+}
+
+.tool-scope-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  max-height: 290px;
+  overflow-y: auto;
+  padding: 2px 4px 2px 0;
+}
+
+.tool-scope-card {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 11px;
+  border-radius: 11px;
+  border: 1.5px solid #e2e8f0;
+  background: #ffffff;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.tool-scope-card:hover {
+  border-color: #cbd5e1;
+  background: #f8fafc;
+}
+
+.tool-scope-card.is-checked {
+  background: #eff6ff;
+  border-color: #93c5fd;
+}
+
+.tool-scope-card input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: #2563eb;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.tool-scope-card-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: #f1f5f9;
+  color: #1e293b;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.tool-scope-card.is-checked .tool-scope-card-icon {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.tool-scope-card-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.tool-scope-card-text strong {
+  font-size: 0.85rem;
+  color: #0f172a;
+}
+
+.tool-scope-card-text span {
+  font-size: 0.74rem;
+  color: #64748b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.roster-tool-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #b45309;
+  font-size: 0.68rem;
+  font-weight: 800;
+}
+
+@media (max-width: 560px) {
+  .tool-scope-grid {
+    grid-template-columns: 1fr;
+  }
+}
