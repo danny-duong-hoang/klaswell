@@ -251,6 +251,26 @@ export interface RoomControls {
   allowedTools?: ToolType[] | null;
   /** Per-student worksheet tool overrides (overrides class-wide allowedTools for specific students) */
   allowedToolsByStudent?: Record<string, ToolType[]>;
+  /** Optional synchronized classroom timer (countdown / stopwatch) */
+  timer?: ClassroomTimerState;
+}
+
+export type TimerMode = 'countdown' | 'countup';
+
+export interface ClassroomTimerState {
+  visible: boolean;
+  mode: TimerMode;
+  running: boolean;
+  /** Target duration in milliseconds for countdown mode */
+  durationMs: number;
+  /** Accumulated elapsed milliseconds prior to current running segment */
+  accumulatedMs: number;
+  /** Reference epoch ms when current run started, or null if paused */
+  startedAt: number | null;
+  /** Automatically set drawingLocked = true when countdown reaches 00:00 */
+  autoLockOnExpire: boolean;
+  /** Run identifier so expiry chime/auto-lock triggers once per run */
+  runId: number;
 }
 
 export interface AudioPlaybackState {

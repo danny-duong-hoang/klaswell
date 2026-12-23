@@ -20,6 +20,17 @@ export interface RoomAudioMeta {
   chunkCount: number;
 }
 
+export interface ClassroomTimerState {
+  visible: boolean;
+  mode: 'countdown' | 'countup';
+  running: boolean;
+  durationMs: number;
+  accumulatedMs: number;
+  startedAt: number | null;
+  autoLockOnExpire: boolean;
+  runId: number;
+}
+
 export interface RoomControls {
   collaborationMode: CollaborationMode;
   drawingLocked: boolean;
@@ -38,6 +49,7 @@ export interface RoomControls {
   peerGradingAssignments?: Record<string, string>;
   allowedTools?: string[] | null;
   allowedToolsByStudent?: Record<string, string[]>;
+  timer?: ClassroomTimerState;
 }
 
 export interface AudioPlaybackState {
@@ -106,6 +118,17 @@ type RoomMetaRow = {
   created_at: number;
 };
 
+const DEFAULT_TIMER_STATE: ClassroomTimerState = {
+  visible: false,
+  mode: 'countdown',
+  running: false,
+  durationMs: 5 * 60 * 1000,
+  accumulatedMs: 0,
+  startedAt: null,
+  autoLockOnExpire: false,
+  runId: 0,
+};
+
 const DEFAULT_CONTROLS: RoomControls = {
   collaborationMode: 'individual',
   drawingLocked: false,
@@ -124,6 +147,7 @@ const DEFAULT_CONTROLS: RoomControls = {
   peerGradingAssignments: {},
   allowedTools: null,
   allowedToolsByStudent: {},
+  timer: DEFAULT_TIMER_STATE,
 };
 
 const DEFAULT_AUDIO_PLAYBACK: AudioPlaybackState = {
@@ -917,6 +941,7 @@ export class ClassroomRoom extends DurableObject<Env> {
         type: 'room_state',
         selfParticipantId: participantId,
         selfRole: roleParam,
+        serverTime: Date.now(),
         room: this.buildRoomSummary(meta),
         participants: this.listParticipants(),
         boards: this.getBoardsMap(visibleBoardKeys),
@@ -1572,6 +1597,53 @@ export class ClassroomRoom extends DurableObject<Env> {
                   )
               )
             : (current.allowedToolsByStudent ?? {}),
+        timer:
+          patch.timer &&
+          typeof patch.timer === 'object' &&
+          !Array.isArray(patch.timer)
+            ? (() => {
+                const raw = patch.timer as Partial<ClassroomTimerState>;
+                const base = current.timer ?? DEFAULT_TIMER_STATE;
+                const running =
+                  typeof raw.running === 'boolean' ? raw.running : base.running;
+                return {
+                  visible:
+                    typeof raw.visible === 'boolean' ? raw.visible : base.visible,
+                  mode:
+                    raw.mode === 'countup' || raw.mode === 'countdown'
+                      ? raw.mode
+                      : base.mode,
+                  running,
+                  durationMs:
+                    typeof raw.durationMs === 'number' &&
+                    Number.isFinite(raw.durationMs)
+                      ? Math.max(
+                          1000,
+                          Math.min(12 * 3600 * 1000, Math.round(raw.durationMs))
+                        )
+                      : base.durationMs,
+                  accumulatedMs:
+                    typeof raw.accumulatedMs === 'number' &&
+                    Number.isFinite(raw.accumulatedMs)
+                      ? Math.max(0, Math.round(raw.accumulatedMs))
+                      : base.accumulatedMs,
+                  startedAt: running
+                    ? typeof raw.startedAt === 'number' &&
+                      Number.isFinite(raw.startedAt)
+                      ? raw.startedAt
+                      : Date.now()
+                    : null,
+                  autoLockOnExpire:
+                    typeof raw.autoLockOnExpire === 'boolean'
+                      ? raw.autoLockOnExpire
+                      : base.autoLockOnExpire,
+                  runId:
+                    typeof raw.runId === 'number' && Number.isFinite(raw.runId)
+                      ? Math.max(0, Math.round(raw.runId))
+                      : base.runId,
+                };
+              })()
+            : (current.timer ?? DEFAULT_TIMER_STATE),
       };
 
       this.sql.exec(
@@ -1588,6 +1660,7 @@ export class ClassroomRoom extends DurableObject<Env> {
       this.broadcastAll({
         type: 'controls_updated',
         controls: next,
+        serverTime: Date.now(),
         ...(spotlightPages !== undefined ? { spotlightPages } : {}),
       });
 

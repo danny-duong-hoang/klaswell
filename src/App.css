@@ -5418,3 +5418,346 @@ textarea {
     grid-template-columns: 1fr;
   }
 }
+
+/* =========================================================
+   Floating Draggable Classroom Timer Widget (Kiểu 2)
+   ========================================================= */
+
+.classroom-timer-pill {
+  position: fixed;
+  top: 76px;
+  right: 18px;
+  z-index: 95;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  background: #0f172a;
+  color: #ffffff;
+  border: 1.5px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.28);
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.classroom-timer-pill-time {
+  font-variant-numeric: tabular-nums;
+  font-size: 1rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.classroom-timer-pill.is-warning {
+  background: #d97706;
+}
+
+.classroom-timer-pill.is-critical,
+.classroom-timer-pill.is-expired {
+  background: #dc2626;
+}
+
+.classroom-timer-card {
+  position: fixed;
+  top: 76px;
+  right: 18px;
+  z-index: 95;
+  width: 266px;
+  padding: 10px 12px 12px;
+  border-radius: 16px;
+  background: #ffffff;
+  border: 1.5px solid #cbd5e1;
+  box-shadow: 0 16px 38px rgba(15, 23, 42, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.classroom-timer-card.is-student-timer {
+  width: 224px;
+}
+
+.classroom-timer-card.is-warning {
+  border-color: #f59e0b;
+}
+
+.classroom-timer-card.is-critical {
+  border-color: #ef4444;
+}
+
+.classroom-timer-card.is-expired {
+  border-color: #dc2626;
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.24),
+    0 16px 38px rgba(15, 23, 42, 0.22);
+}
+
+.classroom-timer-drag-handle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.classroom-timer-drag-handle:active {
+  cursor: grabbing;
+}
+
+.classroom-timer-handle-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: #334155;
+}
+
+.classroom-timer-handle-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.timer-mini-icon-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  border: none;
+  background: rgba(148, 163, 184, 0.16);
+  color: inherit;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.classroom-timer-card .timer-mini-icon-btn {
+  color: #475569;
+  background: #f1f5f9;
+}
+
+.classroom-timer-card .timer-mini-icon-btn:hover {
+  background: #e2e8f0;
+}
+
+.classroom-timer-mode-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: #f1f5f9;
+}
+
+.timer-mode-tab {
+  border: none;
+  border-radius: 7px;
+  padding: 5px 8px;
+  background: transparent;
+  color: #475569;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.timer-mode-tab.is-active {
+  background: #ffffff;
+  color: #1d4ed8;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+}
+
+.classroom-timer-clock-box {
+  padding: 10px 12px 12px;
+  border-radius: 12px;
+  background: #0f172a;
+  color: #ffffff;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.classroom-timer-card.is-warning .classroom-timer-clock-box {
+  background: #92400e;
+}
+
+.classroom-timer-card.is-critical .classroom-timer-clock-box,
+.classroom-timer-card.is-expired .classroom-timer-clock-box {
+  background: #991b1b;
+}
+
+.classroom-timer-readout {
+  font-variant-numeric: tabular-nums;
+  font-size: 2.25rem;
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: 0.04em;
+}
+
+.classroom-timer-substatus {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.classroom-timer-progress-track {
+  margin-top: 4px;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
+  overflow: hidden;
+}
+
+.classroom-timer-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: #60a5fa;
+  transition: width 0.2s linear;
+}
+
+.classroom-timer-card.is-warning .classroom-timer-progress-fill {
+  background: #fcd34d;
+}
+
+.classroom-timer-card.is-critical .classroom-timer-progress-fill {
+  background: #fca5a5;
+}
+
+.classroom-timer-presets {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.timer-preset-chip {
+  padding: 5px 0;
+  border-radius: 7px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #1e293b;
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.timer-preset-chip:hover {
+  background: #e2e8f0;
+}
+
+.timer-preset-chip.is-active {
+  background: #eff6ff;
+  border-color: #3b82f6;
+  color: #1d4ed8;
+}
+
+.classroom-timer-custom-form {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  justify-content: center;
+}
+
+.timer-num-input {
+  width: 56px;
+  padding: 5px 6px;
+  border-radius: 7px;
+  border: 1.5px solid #cbd5e1;
+  text-align: center;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.timer-apply-btn {
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: none;
+  background: #334155;
+  color: #ffffff;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.timer-apply-btn:hover {
+  background: #1e293b;
+}
+
+.classroom-timer-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.timer-primary-btn {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: none;
+  color: #ffffff;
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.timer-primary-btn.is-start {
+  background: #2563eb;
+}
+
+.timer-primary-btn.is-start:hover {
+  background: #1d4ed8;
+}
+
+.timer-primary-btn.is-pause {
+  background: #d97706;
+}
+
+.timer-primary-btn.is-pause:hover {
+  background: #b45309;
+}
+
+.timer-secondary-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1.5px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.timer-secondary-btn:hover {
+  background: #e2e8f0;
+}
+
+.classroom-timer-autolock {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  background: #fef3c7;
+  border: 1px solid #fde68a;
+  color: #92400e;
+  font-size: 0.77rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.classroom-timer-autolock input[type='checkbox'] {
+  accent-color: #d97706;
+  cursor: pointer;
+}

@@ -9,6 +9,7 @@ import type {
   WorkSnapshot,
 } from '../types';
 import { buildRoomWebSocketUrl } from '../utils/liveClient';
+import { DEFAULT_TIMER_STATE } from '../utils/timerLogic';
 
 export type ConnectionStatus =
   | 'disconnected'
@@ -69,6 +70,7 @@ const DEFAULT_CONTROLS: RoomControls = {
   peerGradingAssignments: {},
   allowedTools: null,
   allowedToolsByStudent: {},
+  timer: DEFAULT_TIMER_STATE,
 };
 
 export function useClassroom(callbacks: UseClassroomCallbacks) {
@@ -85,6 +87,7 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
     y: 0,
   });
   const [liveError, setLiveError] = useState<string | null>(null);
+  const [serverClockOffsetMs, setServerClockOffsetMs] = useState<number>(0);
 
   // Store latest callbacks in ref to avoid reconnecting WebSocket when callbacks change
   const callbacksRef = useRef(callbacks);
@@ -185,6 +188,9 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
 
         const msgType = msg.type;
         if (msgType === 'room_state') {
+          if (typeof msg.serverTime === 'number' && Number.isFinite(msg.serverTime)) {
+            setServerClockOffsetMs(msg.serverTime - Date.now());
+          }
           const nextRoom = msg.room as RoomSummary;
           const nextParticipants = (msg.participants as ParticipantInfo[]) ?? [];
           const nextBoards =
@@ -244,6 +250,9 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
         }
 
         if (msgType === 'controls_updated') {
+          if (typeof msg.serverTime === 'number' && Number.isFinite(msg.serverTime)) {
+            setServerClockOffsetMs(msg.serverTime - Date.now());
+          }
           const nextControls = msg.controls as RoomControls;
           const spotlightPages = msg.spotlightPages as
             | Record<string, WorkSnapshot>
@@ -448,6 +457,7 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
     room,
     participants,
     controls,
+    serverClockOffsetMs,
     laserPointer,
     liveError,
     connectToRoom,

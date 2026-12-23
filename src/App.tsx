@@ -11,12 +11,14 @@ import {
   Radio,
   Settings2,
   SlidersHorizontal,
+  Timer,
   UserCheck,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
 import { AudioPlayerBar } from './components/AudioPlayerBar';
 import { ClassroomDashboard } from './components/ClassroomDashboard';
+import { ClassroomTimerWidget } from './components/ClassroomTimerWidget';
 import { ConfirmModal } from './components/ConfirmModal';
 import { LiveClassroomBar } from './components/LiveClassroomBar';
 import { LiveClassroomModal } from './components/LiveClassroomModal';
@@ -61,9 +63,11 @@ import {
   pickFallbackTool,
   resolveEffectiveToolScope,
 } from './utils/toolScopeLogic';
+import { DEFAULT_TIMER_STATE, toggleTimerRunning } from './utils/timerLogic';
 import type {
   AppSettings,
   AudioAsset,
+  ClassroomTimerState,
   CollaborationMode,
   ColourOption,
   EnginePresetId,
@@ -234,6 +238,8 @@ export const App: React.FC = () => {
     useState<boolean>(false);
   const [isSyncingAssets, setIsSyncingAssets] = useState<boolean>(false);
   const [liveNotice, setLiveNotice] = useState<string | null>(null);
+  const [localTimerState, setLocalTimerState] =
+    useState<ClassroomTimerState>(DEFAULT_TIMER_STATE);
 
   const lastSyncedJsonRef = useRef<Record<string, string>>({});
   const lastLoadedAssetsVersionRef = useRef<number>(0);
@@ -394,6 +400,7 @@ export const App: React.FC = () => {
     room: liveRoom,
     participants: liveParticipants,
     controls: liveControls,
+    serverClockOffsetMs,
     laserPointer: remoteLaserPointer,
     liveError,
     connectToRoom,
@@ -2031,6 +2038,76 @@ export const App: React.FC = () => {
     [sendLaserPointer]
   );
 
+  const activeTimerState: ClassroomTimerState = liveSession
+    ? (liveControls.timer ?? DEFAULT_TIMER_STATE)
+    : localTimerState;
+  const canControlTimer = !liveSession || liveSession.role === 'teacher';
+  const effectiveClockOffsetMs = liveSession ? serverClockOffsetMs : 0;
+
+  const handleUpdateTimer = useCallback(
+    (nextTimer: ClassroomTimerState) => {
+      if (liveSession) {
+        if (liveSession.role !== 'teacher') return;
+        sendTeacherControls({ timer: nextTimer });
+      } else {
+        setLocalTimerState(nextTimer);
+      }
+    },
+    [liveSession, sendTeacherControls]
+  );
+
+  const handleToggleTimerWidget = useCallback(() => {
+    if (!canControlTimer) return;
+    if (activeTimerState.visible) {
+      const paused = activeTimerState.running
+        ? toggleTimerRunning(
+            activeTimerState,
+            Date.now() + effectiveClockOffsetMs
+          )
+        : activeTimerState;
+      handleUpdateTimer({ ...paused, visible: false });
+    } else {
+      handleUpdateTimer({ ...activeTimerState, visible: true });
+    }
+  }, [
+    canControlTimer,
+    activeTimerState,
+    effectiveClockOffsetMs,
+    handleUpdateTimer,
+  ]);
+
+  const handleCountdownExpired = useCallback(
+    (expiredTimer: ClassroomTimerState) => {
+      if (!canControlTimer) return;
+      const settledTimer: ClassroomTimerState = {
+        ...expiredTimer,
+        running: false,
+        accumulatedMs: expiredTimer.durationMs,
+        startedAt: null,
+      };
+      if (liveSession && liveSession.role === 'teacher') {
+        const shouldAutoLock =
+          expiredTimer.autoLockOnExpire && !liveControls.drawingLocked;
+        sendTeacherControls({
+          timer: settledTimer,
+          ...(shouldAutoLock ? { drawingLocked: true } : {}),
+        });
+        if (shouldAutoLock) {
+          setLiveNotice('Hết giờ! Đã tự động khóa vẽ học sinh.');
+          window.setTimeout(() => setLiveNotice(null), 3200);
+        }
+      } else {
+        setLocalTimerState(settledTimer);
+      }
+    },
+    [
+      canControlTimer,
+      liveSession,
+      liveControls.drawingLocked,
+      sendTeacherControls,
+    ]
+  );
+
   const renderStagePane = (
     page: WorksheetPage,
     slot: 'left' | 'right',
@@ -2362,6 +2439,21 @@ export const App: React.FC = () => {
               </>
             )}
 
+            {(!liveSession || liveSession.role === 'teacher') && !isDashboardView && (
+              <button
+                type="button"
+                className={`teacher-toggle-btn ${
+                  activeTimerState.visible ? 'is-open' : ''
+                }`}
+                data-testid="btn-toggle-timer"
+                onClick={handleToggleTimerWidget}
+                title="Mở đồng hồ đếm ngược / đếm xuôi trên màn hình"
+              >
+                <Timer size={17} />
+                <span>Đồng hồ</span>
+              </button>
+            )}
+
             <button
               type="button"
               className="teacher-toggle-btn settings-trigger-btn"
@@ -2476,6 +2568,11 @@ export const App: React.FC = () => {
               return next;
             });
           }}
+          onToggleTimerWidget={
+            liveSession.role === 'teacher'
+              ? handleToggleTimerWidget
+              : undefined
+          }
           onPushAssetsToRoom={() => void handlePushAssetsToRoom()}
           onSubmitWork={(submitted) => sendStudentStatus({ submitted })}
           onLeaveRoom={handleLeaveLiveRoom}
@@ -3203,6 +3300,18 @@ export const App: React.FC = () => {
         }}
         onCancel={() => setPendingUploadRequest(null)}
       />
+
+      {/* Floating Classroom Timer Widget (Countdown & Stopwatch) */}
+      {!isDashboardView && (
+        <ClassroomTimerWidget
+          timer={activeTimerState}
+          canControl={canControlTimer}
+          isLiveClassroom={Boolean(liveSession)}
+          clockOffsetMs={effectiveClockOffsetMs}
+          onUpdateTimer={handleUpdateTimer}
+          onCountdownExpired={handleCountdownExpired}
+        />
+      )}
 
       {/* Close & Delete Live Classroom Confirmation Modal */}
       <ConfirmModal

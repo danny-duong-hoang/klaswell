@@ -13,6 +13,7 @@ import {
   MousePointerClick,
   RefreshCw,
   Send,
+  Timer,
   Trash2,
   Unlock,
   UploadCloud,
@@ -63,6 +64,7 @@ interface LiveClassroomBarProps {
   onToggleSyncAudio: () => void;
   onToggleSpotlight: (boardKey: string | null) => void;
   onToggleLaserMode: () => void;
+  onToggleTimerWidget?: () => void;
   onPushAssetsToRoom: () => void;
   onSubmitWork: (submitted: boolean) => void;
   onLeaveRoom: () => void;
@@ -103,6 +105,7 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
   onToggleSyncAudio,
   onToggleSpotlight,
   onToggleLaserMode,
+  onToggleTimerWidget,
   onPushAssetsToRoom,
   onSubmitWork,
   onLeaveRoom,
@@ -343,6 +346,25 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
               <MousePointerClick size={14} />
               <span>{isLaserMode ? 'Tắt Laser' : 'Laser'}</span>
             </button>
+
+            {onToggleTimerWidget && (
+              <button
+                type="button"
+                className={`live-chip-btn ${
+                  controls.timer?.visible
+                    ? controls.timer.running
+                      ? 'is-warning'
+                      : 'is-active'
+                    : ''
+                }`}
+                data-testid="btn-live-timer"
+                onClick={onToggleTimerWidget}
+                title="Bật/tắt đồng hồ đếm ngược / đếm xuôi cho cả lớp"
+              >
+                <Timer size={14} />
+                <span>Đồng hồ</span>
+              </button>
+            )}
 
             {hasLocalUnsyncedAssets && (
               <button
