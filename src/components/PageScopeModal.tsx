@@ -93,12 +93,12 @@ export const PageScopeModal: React.FC<PageScopeModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="live-modal-card page-scope-modal-card"
+        className="settings-modal-card page-scope-modal-card"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="live-modal-header">
-          <div className="live-modal-title-group">
-            <div className="live-modal-icon">
+        <div className="settings-modal-header">
+          <div className="settings-title-group">
+            <div className="settings-title-icon">
               <Layers size={20} />
             </div>
             <div>
@@ -282,10 +282,10 @@ export const PageScopeModal: React.FC<PageScopeModalProps> = ({
             </p>
           )}
 
-          <div className="live-modal-footer">
+          <div className="page-scope-modal-footer">
             <button
               type="button"
-              className="live-secondary-btn"
+              className="settings-reset-btn"
               data-testid="btn-scope-cancel"
               onClick={onClose}
             >
@@ -293,11 +293,11 @@ export const PageScopeModal: React.FC<PageScopeModalProps> = ({
             </button>
             <button
               type="submit"
-              className="live-primary-btn"
+              className="settings-done-btn page-scope-save-btn"
               data-testid="btn-scope-save"
               disabled={selectedCount === 0}
             >
-              <Check size={15} />
+              <Check size={16} />
               <span>
                 {isAllSelected
                   ? 'Áp dụng (Mở tất cả)'

@@ -99,14 +99,14 @@ export const PeerGradingModal: React.FC<PeerGradingModalProps> = ({
         data-testid="peer-grading-modal"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="settings-header">
-          <div className="settings-header-title">
-            <div className="settings-icon-badge">
-              <UserCheck size={18} />
+        <div className="settings-modal-header">
+          <div className="settings-title-group">
+            <div className="settings-title-icon">
+              <UserCheck size={20} />
             </div>
             <div>
               <h2>Chấm điểm chéo 1-1 (Peer Grading)</h2>
-              <p className="settings-sub">
+              <p>
                 Phân công từng học sinh chấm bài của một bạn khác bằng công cụ ✓, ✗,
                 ◯, Text và Ghim Note (khóa nút Xóa hết).
               </p>
@@ -211,16 +211,16 @@ export const PeerGradingModal: React.FC<PeerGradingModalProps> = ({
               </button>
             )}
             <div style={{ flex: 1 }} />
-            <button type="button" className="live-chip-btn" onClick={onClose}>
+            <button type="button" className="settings-reset-btn" onClick={onClose}>
               Hủy
             </button>
             <button
               type="submit"
-              className="live-chip-btn is-primary"
+              className="settings-done-btn page-scope-save-btn"
               data-testid="btn-peer-grading-start"
               disabled={assignedCount === 0}
             >
-              <CheckCircle2 size={14} />
+              <CheckCircle2 size={15} />
               <span>
                 {peerGradingEnabled
                   ? `Cập nhật cặp (${assignedCount})`

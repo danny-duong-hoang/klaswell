@@ -4855,11 +4855,13 @@ textarea {
    ========================================================= */
 
 .page-scope-modal-card {
-  width: min(620px, 95vw);
-  max-height: 88vh;
+  width: min(600px, 95vw);
+  max-width: 600px;
+  max-height: min(88vh, 740px);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
+  overflow: hidden;
 }
 
 .page-scope-presets {
@@ -4872,14 +4874,15 @@ textarea {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 7px 12px;
-  border-radius: 9px;
+  padding: 8px 13px;
+  border-radius: 10px;
   border: 1.5px solid #cbd5e1;
   background: #f8fafc;
   color: #1e293b;
-  font-size: 0.82rem;
+  font-size: 0.84rem;
   font-weight: 700;
   cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
 .page-scope-preset-btn:hover {
@@ -4901,37 +4904,39 @@ textarea {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  padding: 9px 12px;
-  border-radius: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
   background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  font-size: 0.82rem;
+  border: 1.5px solid #e2e8f0;
+  font-size: 0.84rem;
   font-weight: 600;
   color: #334155;
 }
 
 .page-scope-range-label {
   font-weight: 700;
+  color: #0f172a;
 }
 
 .page-scope-select {
-  padding: 5px 8px;
-  border-radius: 7px;
+  padding: 6px 10px;
+  border-radius: 8px;
   border: 1.5px solid #cbd5e1;
   background: #ffffff;
   color: #0f172a;
-  font-size: 0.82rem;
+  font-size: 0.84rem;
   font-weight: 700;
+  cursor: pointer;
 }
 
 .page-scope-range-btn {
   margin-left: auto;
-  padding: 5px 11px;
-  border-radius: 7px;
-  border: 1.5px solid #3b82f6;
+  padding: 7px 13px;
+  border-radius: 8px;
+  border: none;
   background: #2563eb;
   color: #ffffff;
-  font-size: 0.8rem;
+  font-size: 0.82rem;
   font-weight: 700;
   cursor: pointer;
 }
@@ -4944,6 +4949,7 @@ textarea {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  flex: 1 1 auto;
   min-height: 0;
 }
 
@@ -4951,7 +4957,7 @@ textarea {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 0.82rem;
+  font-size: 0.84rem;
   color: #475569;
 }
 
@@ -4959,35 +4965,45 @@ textarea {
   border: none;
   background: transparent;
   color: #2563eb;
-  font-size: 0.8rem;
+  font-size: 0.82rem;
   font-weight: 700;
   cursor: pointer;
-  padding: 2px 6px;
+  padding: 3px 8px;
+  border-radius: 6px;
 }
 
 .page-scope-clear-btn:hover {
-  text-decoration: underline;
+  background: #eff6ff;
+  text-decoration: none;
 }
 
 .page-scope-checklist {
-  max-height: 260px;
+  flex: 1 1 auto;
+  min-height: 140px;
+  max-height: 290px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding-right: 4px;
+  gap: 7px;
+  padding: 2px 4px 2px 0;
 }
 
 .page-scope-item {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border-radius: 9px;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
   border: 1.5px solid #e2e8f0;
   background: #ffffff;
   cursor: pointer;
-  font-size: 0.84rem;
+  font-size: 0.85rem;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.page-scope-item:hover {
+  border-color: #cbd5e1;
+  background: #f8fafc;
 }
 
 .page-scope-item.is-checked {
@@ -4995,9 +5011,17 @@ textarea {
   border-color: #93c5fd;
 }
 
+.page-scope-item input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: #2563eb;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
 .page-scope-num {
   font-weight: 800;
-  color: #1e293b;
+  color: #0f172a;
   flex-shrink: 0;
 }
 
@@ -5014,21 +5038,21 @@ textarea {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 7px;
+  padding: 3px 8px;
   border-radius: 999px;
   background: #f1f5f9;
   color: #475569;
-  font-size: 0.72rem;
+  font-size: 0.74rem;
   font-weight: 700;
   flex-shrink: 0;
 }
 
 .page-scope-current-pill {
-  padding: 2px 7px;
+  padding: 3px 8px;
   border-radius: 999px;
   background: #dbeafe;
   color: #1d4ed8;
-  font-size: 0.7rem;
+  font-size: 0.72rem;
   font-weight: 800;
   flex-shrink: 0;
 }
@@ -5036,8 +5060,29 @@ textarea {
 .page-scope-warning {
   margin: 0;
   color: #dc2626;
-  font-size: 0.8rem;
+  font-size: 0.82rem;
   font-weight: 700;
+}
+
+.page-scope-modal-footer {
+  margin-top: 4px;
+  padding-top: 14px;
+  border-top: 1.5px solid #e2e8f0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.page-scope-save-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.page-scope-save-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .student-no-allowed-pages-card {
@@ -5084,6 +5129,7 @@ textarea {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  margin-top: 16px;
 }
 
 .peer-toggle-option {
@@ -5192,9 +5238,10 @@ textarea {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
-  padding-top: 6px;
-  border-top: 1px solid #f1f5f9;
+  gap: 10px;
+  margin-top: 4px;
+  padding-top: 14px;
+  border-top: 1.5px solid #e2e8f0;
 }
 
 .live-student-peer-row {

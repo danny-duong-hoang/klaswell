@@ -52,14 +52,14 @@ export const PeerViewModal: React.FC<PeerViewModalProps> = ({
         data-testid="peer-view-modal"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="settings-header">
-          <div className="settings-header-title">
-            <div className="settings-icon-badge">
-              <Eye size={18} />
+        <div className="settings-modal-header">
+          <div className="settings-title-group">
+            <div className="settings-title-icon">
+              <Eye size={20} />
             </div>
             <div>
-              <h2>Xem & So sánh bài bạn (Peer View)</h2>
-              <p className="settings-sub">
+              <h2>Xem &amp; So sánh bài bạn (Peer View)</h2>
+              <p>
                 Cho phép học sinh xem bài của các bạn khác để tham khảo và đối chiếu
                 trực tiếp.
               </p>
@@ -121,14 +121,14 @@ export const PeerViewModal: React.FC<PeerViewModalProps> = ({
           <div className="peer-modal-footer">
             <button
               type="button"
-              className="live-chip-btn"
+              className="settings-reset-btn"
               onClick={onClose}
             >
               Hủy
             </button>
             <button
               type="submit"
-              className="live-chip-btn is-primary"
+              className="settings-done-btn"
               data-testid="btn-peer-view-save"
             >
               Lưu cài đặt
