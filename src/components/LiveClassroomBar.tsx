@@ -20,6 +20,7 @@ import {
   Unlock,
   UploadCloud,
   UserCheck,
+  UserMinus,
   Users,
   Volume2,
   Wrench,
@@ -68,6 +69,9 @@ interface LiveClassroomBarProps {
   onToggleLaserMode: () => void;
   onToggleTimerWidget?: () => void;
   onPushAssetsToRoom: () => void;
+  onRequestSync?: () => void;
+  isSyncingState?: boolean;
+  onRequestRemoveStudent?: (student: ParticipantInfo) => void;
   onSubmitWork: (submitted: boolean) => void;
   onLeaveRoom: () => void;
   onCloseAndDeleteRoom?: () => void;
@@ -110,6 +114,9 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
   onToggleLaserMode,
   onToggleTimerWidget,
   onPushAssetsToRoom,
+  onRequestSync,
+  isSyncingState = false,
+  onRequestRemoveStudent,
   onSubmitWork,
   onLeaveRoom,
   onCloseAndDeleteRoom,
@@ -627,7 +634,25 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
           </div>
         )}
 
-        {role === 'teacher' && onCloseAndDeleteRoom ? (
+        <div className="live-bar-right-actions">
+          {onRequestSync && (
+            <button
+              type="button"
+              className="live-chip-btn"
+              data-testid="btn-live-sync"
+              disabled={connectionStatus !== 'connected' || isSyncingState}
+              onClick={onRequestSync}
+              title="Làm mới & đồng bộ lại dữ liệu lớp học mới nhất (không cần F5)"
+            >
+              <RefreshCw
+                size={14}
+                className={isSyncingState ? 'spin-icon' : ''}
+              />
+              <span>Làm mới</span>
+            </button>
+          )}
+
+          {role === 'teacher' && onCloseAndDeleteRoom ? (
           <div className="live-dropdown-wrap is-right" ref={exitMenuRef}>
             <button
               type="button"
@@ -702,6 +727,7 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
             <span>Rời lớp</span>
           </button>
         )}
+        </div>
       </div>
 
       {/* Persistent Teacher Spotlight Banner (stays visible even when inspecting another student) */}
@@ -968,6 +994,19 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
                       >
                         {isSpotlighted ? <EyeOff size={13} /> : <Eye size={13} />}
                         <span>{isSpotlighted ? 'Tắt chiếu' : 'Chiếu lớp'}</span>
+                      </button>
+                    )}
+
+                    {isViewing && onRequestRemoveStudent && (
+                      <button
+                        type="button"
+                        className="roster-spotlight-btn is-danger"
+                        data-testid={`btn-remove-student-${st.id}`}
+                        onClick={() => onRequestRemoveStudent(st)}
+                        title={`Xóa ${st.name} khỏi lớp học này`}
+                      >
+                        <UserMinus size={13} />
+                        <span>Xóa HS</span>
                       </button>
                     )}
                   </div>

@@ -719,9 +719,13 @@ export class ClassroomRoom extends DurableObject<Env> {
     }
   }
 
-  private getOnlineParticipantIds(): Set<string> {
+  private getOnlineParticipantIds(exceptWs?: WebSocket): Set<string> {
     const online = new Set<string>();
     for (const ws of this.ctx.getWebSockets()) {
+      if (ws === exceptWs) continue;
+      if (typeof ws.readyState === 'number' && ws.readyState !== WebSocket.OPEN) {
+        continue;
+      }
       const att = ws.deserializeAttachment() as SocketAttachment | null;
       if (att?.participantId) {
         online.add(att.participantId);
@@ -730,8 +734,8 @@ export class ClassroomRoom extends DurableObject<Env> {
     return online;
   }
 
-  private listParticipants(): ParticipantInfo[] {
-    const onlineSet = this.getOnlineParticipantIds();
+  private listParticipants(exceptWs?: WebSocket): ParticipantInfo[] {
+    const onlineSet = this.getOnlineParticipantIds(exceptWs);
     const rows = this.sql
       .exec<{
         id: string;
@@ -851,11 +855,14 @@ export class ClassroomRoom extends DurableObject<Env> {
     }
   }
 
-  private broadcastPresence(): void {
-    this.broadcastAll({
-      type: 'presence_update',
-      participants: this.listParticipants(),
-    });
+  private broadcastPresence(exceptWs?: WebSocket): void {
+    this.broadcastAll(
+      {
+        type: 'presence_update',
+        participants: this.listParticipants(exceptWs),
+      },
+      exceptWs
+    );
   }
 
   private listViewPresence(exceptWs?: WebSocket): ViewPresenceItem[] {
@@ -2872,6 +2879,122 @@ export class ClassroomRoom extends DurableObject<Env> {
       }
       this.broadcastPresence();
     }
+
+    if (msgType === 'request_sync') {
+      const controls = this.getControls(meta);
+      const visibleBoardKeys =
+        attachment.role === 'teacher'
+          ? undefined
+          : this.getStudentVisibleBoardKeys(attachment.participantId, controls);
+      ws.send(
+        JSON.stringify({
+          type: 'sync_state',
+          selfParticipantId: attachment.participantId,
+          selfRole: attachment.role,
+          serverTime: Date.now(),
+          room: this.buildRoomSummary(meta),
+          participants: this.listParticipants(),
+          viewers: this.listViewPresence(),
+          boards: this.getBoardsMap(visibleBoardKeys),
+        })
+      );
+      return;
+    }
+
+    if (msgType === 'remove_student') {
+      if (attachment.role !== 'teacher') return;
+      const targetId =
+        typeof msg.studentId === 'string' ? msg.studentId.trim() : '';
+      if (!targetId || targetId === 'teacher') return;
+
+      const existing = this.sql
+        .exec<{ id: string }>(
+          "SELECT id FROM participants WHERE id = ? AND role = 'student' LIMIT 1",
+          targetId
+        )
+        .toArray()[0];
+      if (!existing) return;
+
+      this.sql.exec(
+        "DELETE FROM participants WHERE id = ? AND role = 'student'",
+        targetId
+      );
+      this.sql.exec('DELETE FROM boards WHERE board_key = ?', targetId);
+
+      // Clean any room controls referencing the removed student
+      const currentControls = this.getControls(meta);
+      let controlsChanged = false;
+      const nextControls: RoomControls = { ...currentControls };
+
+      if (nextControls.spotlightBoardKey === targetId) {
+        nextControls.spotlightBoardKey = null;
+        controlsChanged = true;
+      }
+      if (
+        nextControls.allowedToolsByStudent &&
+        targetId in nextControls.allowedToolsByStudent
+      ) {
+        const nextMap = { ...nextControls.allowedToolsByStudent };
+        delete nextMap[targetId];
+        nextControls.allowedToolsByStudent = nextMap;
+        controlsChanged = true;
+      }
+      if (nextControls.peerGradingAssignments) {
+        const nextAssign: Record<string, string> = {};
+        let assignChanged = false;
+        for (const [rev, tgt] of Object.entries(
+          nextControls.peerGradingAssignments
+        )) {
+          if (rev === targetId || tgt === targetId) {
+            assignChanged = true;
+          } else {
+            nextAssign[rev] = tgt;
+          }
+        }
+        if (assignChanged) {
+          nextControls.peerGradingAssignments = nextAssign;
+          controlsChanged = true;
+        }
+      }
+
+      if (controlsChanged) {
+        this.sql.exec(
+          'UPDATE room_meta SET controls_json = ? WHERE id = 1',
+          JSON.stringify(nextControls)
+        );
+        this.broadcastAll({
+          type: 'controls_updated',
+          controls: nextControls,
+          serverTime: Date.now(),
+        });
+      }
+
+      // Disconnect any active WebSocket belonging to the removed student
+      for (const peer of this.ctx.getWebSockets()) {
+        const peerAtt = peer.deserializeAttachment() as SocketAttachment | null;
+        if (!peerAtt || peerAtt.participantId !== targetId) continue;
+        try {
+          peer.send(
+            JSON.stringify({
+              type: 'removed_from_room',
+              reason: 'Giáo viên đã xóa bạn khỏi lớp học.',
+            })
+          );
+        } catch {
+          // Ignore send failure
+        }
+        try {
+          peer.close(1000, 'Removed by teacher');
+        } catch {
+          // Already closed
+        }
+      }
+
+      this.lastCursorAtByParticipant.delete(targetId);
+      this.broadcastPresence();
+      this.broadcastViewPresence();
+      return;
+    }
   }
 
   async webSocketClose(ws: WebSocket): Promise<void> {
@@ -2884,7 +3007,7 @@ export class ClassroomRoom extends DurableObject<Env> {
     } catch {
       // Already closed
     }
-    this.broadcastPresence();
+    this.broadcastPresence(ws);
     this.broadcastViewPresence(ws);
   }
 
@@ -2898,7 +3021,7 @@ export class ClassroomRoom extends DurableObject<Env> {
     } catch {
       // Ignore
     }
-    this.broadcastPresence();
+    this.broadcastPresence(ws);
     this.broadcastViewPresence(ws);
   }
 }

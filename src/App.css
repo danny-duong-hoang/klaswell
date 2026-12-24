@@ -7048,3 +7048,21 @@ textarea {
   background: #fef3c7;
   color: #b45309;
 }
+
+.live-bar-right-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.roster-spotlight-btn.is-danger {
+  color: #b91c1c;
+  border-color: #fecaca;
+  background: #fef2f2;
+}
+
+.roster-spotlight-btn.is-danger:hover {
+  background: #fee2e2;
+  border-color: #ef4444;
+}

@@ -35,6 +35,12 @@ interface UseClassroomCallbacks {
     selfRole: LiveRole;
     boardsByKey: Record<string, Record<string, WorkSnapshot>>;
   }) => void;
+  onRoomSynced?: (payload: {
+    room: RoomSummary;
+    selfParticipantId: string;
+    selfRole: LiveRole;
+    boardsByKey: Record<string, Record<string, WorkSnapshot>>;
+  }) => void;
   onRemoteBoardUpdate: (payload: {
     boardKey: string;
     pageId: string;
@@ -53,6 +59,7 @@ interface UseClassroomCallbacks {
   onAudioSync: (playback: AudioPlaybackState) => void;
   onActionRejected?: (reason: string) => void;
   onRoomClosed?: (reason: string) => void;
+  onRemovedFromRoom?: (reason: string) => void;
 }
 
 const DEFAULT_CONTROLS: RoomControls = {
@@ -278,6 +285,29 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
           return;
         }
 
+        if (msgType === 'sync_state') {
+          if (typeof msg.serverTime === 'number' && Number.isFinite(msg.serverTime)) {
+            setServerClockOffsetMs(msg.serverTime - Date.now());
+          }
+          const nextRoom = msg.room as RoomSummary;
+          const nextParticipants = (msg.participants as ParticipantInfo[]) ?? [];
+          const nextViewers = (msg.viewers as ViewPresenceItem[]) ?? [];
+          const nextBoards =
+            (msg.boards as Record<string, Record<string, WorkSnapshot>>) ?? {};
+          boardsByKeyRef.current = nextBoards;
+          setRoom(nextRoom);
+          setParticipants(nextParticipants);
+          setViewers(nextViewers);
+          setControls(nextRoom.controls);
+          callbacksRef.current.onRoomSynced?.({
+            room: nextRoom,
+            selfParticipantId: msg.selfParticipantId as string,
+            selfRole: msg.selfRole as LiveRole,
+            boardsByKey: nextBoards,
+          });
+          return;
+        }
+
         if (msgType === 'presence_update') {
           setParticipants((msg.participants as ParticipantInfo[]) ?? []);
           return;
@@ -440,9 +470,12 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
           return;
         }
 
-        if (msgType === 'room_closed') {
+        if (msgType === 'room_closed' || msgType === 'removed_from_room') {
           const reason =
-            (msg.reason as string) || 'Giáo viên đã đóng và xóa lớp học.';
+            (msg.reason as string) ||
+            (msgType === 'removed_from_room'
+              ? 'Giáo viên đã xóa bạn khỏi lớp học.'
+              : 'Giáo viên đã đóng và xóa lớp học.');
           manualDisconnectRef.current = true;
           clearTimers();
           boardsByKeyRef.current = {};
@@ -456,7 +489,11 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
           setSession(null);
           setConnectionStatus('disconnected');
           setLiveError(reason);
-          callbacksRef.current.onRoomClosed?.(reason);
+          if (msgType === 'removed_from_room') {
+            callbacksRef.current.onRemovedFromRoom?.(reason);
+          } else {
+            callbacksRef.current.onRoomClosed?.(reason);
+          }
         }
       };
 
@@ -474,12 +511,16 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
         if (cancelled || manualDisconnectRef.current) return;
         if (
           ev.code === 1000 &&
-          (ev.reason === 'Room expired' || ev.reason === 'Room closed by teacher')
+          (ev.reason === 'Room expired' ||
+            ev.reason === 'Room closed by teacher' ||
+            ev.reason === 'Removed by teacher')
         ) {
           const reason =
-            ev.reason === 'Room closed by teacher'
-              ? 'Giáo viên đã đóng và xóa lớp học.'
-              : 'Phòng học đã hết hạn.';
+            ev.reason === 'Removed by teacher'
+              ? 'Giáo viên đã xóa bạn khỏi lớp học.'
+              : ev.reason === 'Room closed by teacher'
+                ? 'Giáo viên đã đóng và xóa lớp học.'
+                : 'Phòng học đã hết hạn.';
           manualDisconnectRef.current = true;
           boardsByKeyRef.current = {};
           lastViewStateSentRef.current = null;
@@ -492,7 +533,11 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
           setSession(null);
           setLiveError(reason);
           setConnectionStatus('disconnected');
-          callbacksRef.current.onRoomClosed?.(reason);
+          if (ev.reason === 'Removed by teacher') {
+            callbacksRef.current.onRemovedFromRoom?.(reason);
+          } else {
+            callbacksRef.current.onRoomClosed?.(reason);
+          }
           return;
         }
         attempt += 1;
@@ -627,6 +672,20 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
     [sendMessage]
   );
 
+  const requestSync = useCallback(() => {
+    sendMessage({ type: 'request_sync' });
+  }, [sendMessage]);
+
+  const removeStudent = useCallback(
+    (studentId: string) => {
+      sendMessage({
+        type: 'remove_student',
+        studentId,
+      });
+    },
+    [sendMessage]
+  );
+
   const getCachedBoard = useCallback(
     (boardKey: string): Record<string, WorkSnapshot> => {
       return boardsByKeyRef.current[boardKey] ?? {};
@@ -653,6 +712,8 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
     sendStudentStatus,
     sendViewState,
     sendCursorMove,
+    requestSync,
+    removeStudent,
     subscribeCursors,
     getCursorsSnapshot,
     getCachedBoard,

@@ -90,6 +90,7 @@ import type {
   ColourOption,
   EnginePresetId,
   LaserPointerState,
+  ParticipantInfo,
   ReadingTextDocument,
   RoomSummary,
   TeacherAccount,
@@ -264,6 +265,9 @@ export const App: React.FC = () => {
   const [liveModalError, setLiveModalError] = useState<string | null>(null);
   const [showCloseRoomModal, setShowCloseRoomModal] = useState<boolean>(false);
   const [isClosingLiveRoom, setIsClosingLiveRoom] = useState<boolean>(false);
+  const [isSyncingRoomState, setIsSyncingRoomState] = useState<boolean>(false);
+  const [studentPendingRemove, setStudentPendingRemove] =
+    useState<ParticipantInfo | null>(null);
   const [teacherViewedBoardKey, setTeacherViewedBoardKey] =
     useState<string>('teacher');
   const [isLaserMode, setIsLaserMode] = useState<boolean>(false);
@@ -453,6 +457,8 @@ export const App: React.FC = () => {
     sendStudentStatus,
     sendViewState,
     sendCursorMove,
+    requestSync,
+    removeStudent,
     subscribeCursors,
     getCursorsSnapshot,
     getCachedBoard,
@@ -546,6 +552,46 @@ export const App: React.FC = () => {
         lastLoadedAssetsVersionRef.current = initialRoom.assetsVersion;
       }
     },
+    onRoomSynced: ({ room: syncedRoom, boardsByKey }) => {
+      setIsSyncingRoomState(false);
+      const currKey = activeBoardKeyRef.current;
+      if (currKey !== 'local') {
+        const boardSnapMap = boardsByKey[currKey] ?? {};
+        const pageIds = new Set<string>([
+          ...Object.keys(boardSnapMap),
+          ...pages.map((p) => p.id),
+        ]);
+        for (const pid of pageIds) {
+          const remoteSnap = normalizeWorkSnapshot(boardSnapMap[pid]);
+          const syncKey = `${currKey}:${pid}`;
+          const prevSyncedJson = lastSyncedJsonRef.current[syncKey];
+          let prevSyncedSnap: WorkSnapshot | null = null;
+          if (prevSyncedJson) {
+            try {
+              prevSyncedSnap = JSON.parse(prevSyncedJson) as WorkSnapshot;
+            } catch {
+              prevSyncedSnap = null;
+            }
+          }
+          const localSnap = normalizeWorkSnapshot(getPageSnapshot(pid));
+          const hasDirtyLocal =
+            JSON.stringify(localSnap) !== (prevSyncedJson ?? '') &&
+            snapshotHasWork(localSnap);
+          lastSyncedJsonRef.current[syncKey] = JSON.stringify(remoteSnap);
+          applyRemotePageSnapshot(pid, remoteSnap, {
+            activeTextId: editingTextIdRef.current,
+            hasPendingLocalSync: hasDirtyLocal,
+            lastSyncedSnapshot: prevSyncedSnap,
+          });
+        }
+      }
+      if (syncedRoom.assetsVersion !== lastLoadedAssetsVersionRef.current) {
+        void applyRemoteRoomAssets(syncedRoom, true);
+      }
+      setPeerBoardsRevision((v) => v + 1);
+      setLiveNotice('Đã đồng bộ dữ liệu lớp học mới nhất.');
+      window.setTimeout(() => setLiveNotice(null), 2200);
+    },
     onRemoteBoardUpdate: ({ boardKey, pageId, snapshot }) => {
       if (boardKey !== activeBoardKeyRef.current) {
         if (boardKey === studentViewedBoardKeyRef.current) {
@@ -626,6 +672,18 @@ export const App: React.FC = () => {
       window.setTimeout(() => setLiveNotice(null), 2600);
     },
     onRoomClosed: () => {
+      connectedRoomCodeRef.current = null;
+      setIsLaserMode(false);
+      setTeacherLocalLaser({ active: false, pageId: null, x: 0, y: 0 });
+      setHasLocalUnsyncedAssets(false);
+      teacherSessionRef.current = null;
+      const nextUrl = new URL(window.location.href);
+      if (nextUrl.searchParams.has('room')) {
+        nextUrl.searchParams.delete('room');
+        window.history.replaceState({}, '', nextUrl.toString());
+      }
+    },
+    onRemovedFromRoom: () => {
       connectedRoomCodeRef.current = null;
       setIsLaserMode(false);
       setTeacherLocalLaser({ active: false, pageId: null, x: 0, y: 0 });
@@ -947,6 +1005,25 @@ export const App: React.FC = () => {
     () => liveParticipants.filter((p) => p.role === 'student'),
     [liveParticipants]
   );
+
+  // If the teacher is inspecting a student who gets removed from the room, jump back to teacher/shared board
+  useEffect(() => {
+    if (liveSession?.role !== 'teacher') return;
+    if (
+      teacherViewedBoardKey !== 'teacher' &&
+      teacherViewedBoardKey !== 'shared' &&
+      !studentParticipantsOnly.some((s) => s.id === teacherViewedBoardKey)
+    ) {
+      setTeacherViewedBoardKey(
+        liveControls.collaborationMode === 'shared' ? 'shared' : 'teacher'
+      );
+    }
+  }, [
+    liveSession?.role,
+    teacherViewedBoardKey,
+    studentParticipantsOnly,
+    liveControls.collaborationMode,
+  ]);
 
   const activePeerBannerLabel =
     liveSession?.role === 'student' && studentViewedBoardKey !== 'self'
@@ -2875,6 +2952,18 @@ export const App: React.FC = () => {
               : undefined
           }
           onPushAssetsToRoom={() => void handlePushAssetsToRoom()}
+          onRequestSync={() => {
+            if (liveConnectionStatus !== 'connected') return;
+            setIsSyncingRoomState(true);
+            requestSync();
+            window.setTimeout(() => setIsSyncingRoomState(false), 1800);
+          }}
+          isSyncingState={isSyncingRoomState}
+          onRequestRemoveStudent={
+            liveSession.role === 'teacher'
+              ? (student) => setStudentPendingRemove(student)
+              : undefined
+          }
           onSubmitWork={(submitted) => sendStudentStatus({ submitted })}
           onLeaveRoom={handleLeaveLiveRoom}
           onCloseAndDeleteRoom={
@@ -3668,6 +3757,31 @@ export const App: React.FC = () => {
             setShowCloseRoomModal(false);
           }
         }}
+      />
+
+      {/* Remove Single Student From Classroom Confirmation Modal */}
+      <ConfirmModal
+        isOpen={studentPendingRemove !== null}
+        title={`Xóa học sinh "${studentPendingRemove?.name ?? ''}" khỏi lớp?`}
+        description="Học sinh này sẽ bị ngắt kết nối (nếu đang online) và toàn bộ bài làm của em trên lớp Live này sẽ bị xóa khỏi danh sách."
+        confirmLabel="Xóa khỏi lớp"
+        cancelLabel="Hủy"
+        onConfirm={() => {
+          if (studentPendingRemove) {
+            const targetId = studentPendingRemove.id;
+            const targetName = studentPendingRemove.name;
+            removeStudent(targetId);
+            if (teacherViewedBoardKey === targetId) {
+              setTeacherViewedBoardKey(
+                liveControls.collaborationMode === 'shared' ? 'shared' : 'teacher'
+              );
+            }
+            setStudentPendingRemove(null);
+            setLiveNotice(`Đã xóa học sinh ${targetName} khỏi lớp.`);
+            window.setTimeout(() => setLiveNotice(null), 2400);
+          }
+        }}
+        onCancel={() => setStudentPendingRemove(null)}
       />
     </div>
   );
