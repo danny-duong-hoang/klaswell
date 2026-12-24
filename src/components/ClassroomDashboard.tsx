@@ -18,24 +18,37 @@ import {
   ShieldCheck,
   Trash2,
   UserCheck,
+  UserPlus,
   Users,
   Volume2,
 } from 'lucide-react';
-import type { DashboardRoomItem, LiveRole } from '../types';
+import type {
+  AccountStatus,
+  DashboardRoomItem,
+  LiveRole,
+  TeacherAccount,
+} from '../types';
+import { getAccountStatusMeta, normalizeUsername } from '../utils/authLogic';
 import {
   bulkDeleteAdminRooms,
   clearSavedAdminPassword,
+  createAdminUser,
   deleteAdminRoom,
+  deleteAdminUser,
   deleteLiveRoom,
   fetchAdminDashboardRooms,
   fetchAdminStatus,
+  fetchAdminUsers,
   fetchMyDashboardRooms,
   getSavedAdminPassword,
   getTeacherTokenForRoom,
   removeTeacherTokenForRoom,
   requestAdminRoomTeacherAccess,
+  requestOwnerRoomTeacherAccess,
   saveAdminPassword,
+  setAdminInviteCode,
   setAdminPassword,
+  updateAdminUser,
   verifyAdminPassword,
 } from '../utils/liveClient';
 import { ConfirmModal } from './ConfirmModal';
@@ -43,6 +56,8 @@ import { ConfirmModal } from './ConfirmModal';
 interface ClassroomDashboardProps {
   currentRoomCode: string | null;
   currentRole: LiveRole | null;
+  teacherAccount: TeacherAccount | null;
+  onOpenAuthModal: (mode?: 'login' | 'register') => void;
   onBackToWorkspace: () => void;
   onOpenCreateRoom: () => void;
   onEnterRoomAsTeacher: (params: {
@@ -78,14 +93,33 @@ function formatTimeShort(ts: number): string {
 export const ClassroomDashboard: React.FC<ClassroomDashboardProps> = ({
   currentRoomCode,
   currentRole,
+  teacherAccount,
+  onOpenAuthModal,
   onBackToWorkspace,
   onOpenCreateRoom,
   onEnterRoomAsTeacher,
   onCurrentRoomDeleted,
 }) => {
   const [scopeTab, setScopeTab] = useState<'my' | 'admin'>('my');
+  const [adminSubTab, setAdminSubTab] = useState<'rooms' | 'users'>('rooms');
   const [myRooms, setMyRooms] = useState<DashboardRoomItem[]>([]);
   const [adminRooms, setAdminRooms] = useState<DashboardRoomItem[]>([]);
+  const [adminUsers, setAdminUsers] = useState<TeacherAccount[]>([]);
+  const [adminInviteCode, setAdminInviteCodeState] = useState<string>('');
+  const [savedInviteCode, setSavedInviteCode] = useState<string | null>(null);
+  const [copiedInviteCode, setCopiedInviteCode] = useState<boolean>(false);
+
+  // Admin user creation & password reset states
+  const [userSearchQuery, setUserSearchQuery] = useState<string>('');
+  const [newUserUsername, setNewUserUsername] = useState<string>('');
+  const [newUserDisplayName, setNewUserDisplayName] = useState<string>('');
+  const [newUserPassword, setNewUserPassword] = useState<string>('');
+  const [resettingUserId, setResettingUserId] = useState<string | null>(null);
+  const [resetUserPasswordInput, setResetUserPasswordInput] = useState<string>('');
+  const [userPendingDelete, setUserPendingDelete] =
+    useState<TeacherAccount | null>(null);
+  const [isUserActionBusy, setIsUserActionBusy] = useState<boolean>(false);
+
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [noticeMessage, setNoticeMessage] = useState<string | null>(null);
@@ -171,6 +205,21 @@ export const ClassroomDashboard: React.FC<ClassroomDashboardProps> = ({
     []
   );
 
+  const loadAdminUsersData = useCallback(async (pwd: string) => {
+    try {
+      const data = await fetchAdminUsers(pwd);
+      setAdminUsers(data.users);
+      setSavedInviteCode(data.inviteCode);
+      setAdminInviteCodeState(data.inviteCode ?? '');
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : 'Không thể tải danh sách tài khoản Giáo viên.'
+      );
+    }
+  }, []);
+
   // Check admin configuration status when switching to Admin tab
   useEffect(() => {
     if (scopeTab !== 'admin') return;
@@ -208,13 +257,22 @@ export const ClassroomDashboard: React.FC<ClassroomDashboardProps> = ({
 
     if (scopeTab === 'admin' && adminPassword) {
       void loadAdminRooms(adminPassword, false);
+      void loadAdminUsersData(adminPassword);
       const timer = window.setInterval(() => {
         void loadAdminRooms(adminPassword, true);
       }, 5000);
       return () => window.clearInterval(timer);
     }
     return undefined;
-  }, [scopeTab, adminPassword, loadMyRooms, loadAdminRooms]);
+  }, [
+    scopeTab,
+    adminPassword,
+    teacherAccount?.id,
+    teacherAccount?.status,
+    loadMyRooms,
+    loadAdminRooms,
+    loadAdminUsersData,
+  ]);
 
   const handleManualRefresh = () => {
     setErrorMessage(null);
@@ -222,6 +280,7 @@ export const ClassroomDashboard: React.FC<ClassroomDashboardProps> = ({
       void loadMyRooms(false);
     } else if (adminPassword) {
       void loadAdminRooms(adminPassword, false);
+      void loadAdminUsersData(adminPassword);
     }
   };
 
@@ -414,6 +473,28 @@ export const ClassroomDashboard: React.FC<ClassroomDashboardProps> = ({
       } finally {
         setEnteringCode(null);
       }
+      return;
+    }
+
+    if (teacherAccount && teacherAccount.status === 'active') {
+      setEnteringCode(room.code);
+      setErrorMessage(null);
+      try {
+        const issued = await requestOwnerRoomTeacherAccess(room.code);
+        onEnterRoomAsTeacher({
+          code: issued.code,
+          teacherName: issued.teacherName || room.teacherName,
+          teacherToken: issued.teacherToken,
+        });
+      } catch (err) {
+        setErrorMessage(
+          err instanceof Error
+            ? err.message
+            : 'Không thể vào điều hành lớp học này.'
+        );
+      } finally {
+        setEnteringCode(null);
+      }
     }
   };
 
@@ -426,7 +507,7 @@ export const ClassroomDashboard: React.FC<ClassroomDashboardProps> = ({
       const localToken = getTeacherTokenForRoom(target.code);
       if (scopeTab === 'admin' && adminPassword) {
         await deleteAdminRoom(target.code, adminPassword);
-      } else if (localToken) {
+      } else if (localToken || (teacherAccount && target.ownerUserId === teacherAccount.id)) {
         await deleteLiveRoom(target.code, localToken);
       } else {
         throw new Error('Không tìm thấy quyền giáo viên để xóa lớp này.');
@@ -470,9 +551,7 @@ export const ClassroomDashboard: React.FC<ClassroomDashboardProps> = ({
         await Promise.allSettled(
           codes.map(async (code) => {
             const token = getTeacherTokenForRoom(code);
-            if (token) {
-              await deleteLiveRoom(code, token);
-            }
+            await deleteLiveRoom(code, token);
           })
         );
       }
@@ -498,8 +577,147 @@ export const ClassroomDashboard: React.FC<ClassroomDashboardProps> = ({
     }
   };
 
+  const pendingUsersCount = useMemo(
+    () => adminUsers.filter((u) => u.status === 'pending').length,
+    [adminUsers]
+  );
+
+  const filteredAdminUsers = useMemo(() => {
+    const q = userSearchQuery.trim().toLowerCase();
+    if (!q) return adminUsers;
+    return adminUsers.filter(
+      (u) =>
+        u.username.toLowerCase().includes(q) ||
+        u.displayName.toLowerCase().includes(q)
+    );
+  }, [adminUsers, userSearchQuery]);
+
+  const handleSaveInviteCode = async (codeToSave: string | null) => {
+    if (!adminPassword || isUserActionBusy) return;
+    setIsUserActionBusy(true);
+    setErrorMessage(null);
+    try {
+      const res = await setAdminInviteCode(adminPassword, codeToSave);
+      setSavedInviteCode(res.inviteCode);
+      setAdminInviteCodeState(res.inviteCode ?? '');
+      showToast(
+        res.inviteCode
+          ? `Đã lưu Mã mời kích hoạt nhanh: ${res.inviteCode}`
+          : 'Đã xóa Mã mời (chỉ Admin duyệt thủ công).'
+      );
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Không thể cập nhật Mã mời.'
+      );
+    } finally {
+      setIsUserActionBusy(false);
+    }
+  };
+
+  const handleAdminCreateTeacher = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adminPassword || isUserActionBusy) return;
+    setIsUserActionBusy(true);
+    setErrorMessage(null);
+    try {
+      const created = await createAdminUser(adminPassword, {
+        username: normalizeUsername(newUserUsername),
+        displayName: newUserDisplayName.trim() || normalizeUsername(newUserUsername),
+        password: newUserPassword,
+        status: 'active',
+      });
+      setAdminUsers((prev) => [created, ...prev]);
+      setNewUserUsername('');
+      setNewUserDisplayName('');
+      setNewUserPassword('');
+      showToast(`Đã tạo tài khoản Giáo viên @${created.username}.`);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Không thể tạo tài khoản Giáo viên.'
+      );
+    } finally {
+      setIsUserActionBusy(false);
+    }
+  };
+
+  const handleAdminChangeUserStatus = async (
+    user: TeacherAccount,
+    nextStatus: AccountStatus
+  ) => {
+    if (!adminPassword || isUserActionBusy) return;
+    setIsUserActionBusy(true);
+    setErrorMessage(null);
+    try {
+      const updated = await updateAdminUser(adminPassword, user.id, {
+        status: nextStatus,
+      });
+      setAdminUsers((prev) =>
+        prev.map((u) => (u.id === updated.id ? updated : u))
+      );
+      showToast(
+        nextStatus === 'active'
+          ? `Đã duyệt & kích hoạt tài khoản @${updated.username}.`
+          : `Đã khóa tài khoản @${updated.username}.`
+      );
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : 'Không thể cập nhật trạng thái tài khoản.'
+      );
+    } finally {
+      setIsUserActionBusy(false);
+    }
+  };
+
+  const handleAdminResetUserPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adminPassword || !resettingUserId || isUserActionBusy) return;
+    setIsUserActionBusy(true);
+    setErrorMessage(null);
+    try {
+      const updated = await updateAdminUser(adminPassword, resettingUserId, {
+        newPassword: resetUserPasswordInput,
+      });
+      setAdminUsers((prev) =>
+        prev.map((u) => (u.id === updated.id ? updated : u))
+      );
+      setResettingUserId(null);
+      setResetUserPasswordInput('');
+      showToast(`Đã đặt lại mật khẩu mới cho @${updated.username}.`);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Không thể đặt lại mật khẩu.'
+      );
+    } finally {
+      setIsUserActionBusy(false);
+    }
+  };
+
+  const handleConfirmDeleteUser = async () => {
+    if (!adminPassword || !userPendingDelete || isUserActionBusy) return;
+    setIsUserActionBusy(true);
+    setErrorMessage(null);
+    try {
+      await deleteAdminUser(adminPassword, userPendingDelete.id);
+      setAdminUsers((prev) => prev.filter((u) => u.id !== userPendingDelete.id));
+      showToast(`Đã xóa tài khoản @${userPendingDelete.username}.`);
+      setUserPendingDelete(null);
+    } catch (err) {
+      setUserPendingDelete(null);
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Không thể xóa tài khoản.'
+      );
+    } finally {
+      setIsUserActionBusy(false);
+    }
+  };
+
   const showRoomDataView =
-    scopeTab === 'my' || (scopeTab === 'admin' && Boolean(adminPassword));
+    scopeTab === 'my' ||
+    (scopeTab === 'admin' && Boolean(adminPassword) && adminSubTab === 'rooms');
+  const showAdminUsersView =
+    scopeTab === 'admin' && Boolean(adminPassword) && adminSubTab === 'users';
 
   return (
     <main className="dashboard-main" data-testid="classroom-dashboard">
@@ -575,7 +793,11 @@ export const ClassroomDashboard: React.FC<ClassroomDashboardProps> = ({
               }}
             >
               <Users size={16} />
-              <span>Lớp của tôi (Trên máy này)</span>
+              <span>
+                {teacherAccount
+                  ? `Lớp của tôi (@${teacherAccount.username})`
+                  : 'Lớp của tôi (Trên máy này)'}
+              </span>
               <span className="dashboard-tab-count">{myRooms.length}</span>
             </button>
 
@@ -764,6 +986,346 @@ export const ClassroomDashboard: React.FC<ClassroomDashboardProps> = ({
                 </form>
               </>
             )}
+          </div>
+        )}
+
+        {scopeTab === 'my' && !teacherAccount && (
+          <div className="dashboard-account-sync-banner">
+            <div>
+              <strong>Đăng nhập tài khoản Giáo viên để đồng bộ lớp qua nhiều máy</strong>
+              <span>
+                Hiện chỉ hiển thị các lớp được lưu tạm trên trình duyệt này. Đăng
+                nhập để truy cập lớp học từ bất kỳ thiết bị nào.
+              </span>
+            </div>
+            <button
+              type="button"
+              className="dashboard-btn is-primary"
+              onClick={() => onOpenAuthModal('login')}
+            >
+              <LogIn size={15} />
+              <span>Đăng nhập / Đăng ký GV</span>
+            </button>
+          </div>
+        )}
+
+        {scopeTab === 'admin' && adminPassword && (
+          <div className="dashboard-admin-subtabs" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={adminSubTab === 'rooms'}
+              className={`dashboard-pill-btn ${
+                adminSubTab === 'rooms' ? 'is-active' : ''
+              }`}
+              data-testid="tab-admin-rooms"
+              onClick={() => setAdminSubTab('rooms')}
+            >
+              Lớp học Live ({adminRooms.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={adminSubTab === 'users'}
+              className={`dashboard-pill-btn ${
+                adminSubTab === 'users' ? 'is-active' : ''
+              }`}
+              data-testid="tab-admin-users"
+              onClick={() => setAdminSubTab('users')}
+            >
+              Tài khoản Giáo viên ({adminUsers.length})
+              {pendingUsersCount > 0 && (
+                <span className="admin-pending-pill">{pendingUsersCount} chờ duyệt</span>
+              )}
+            </button>
+          </div>
+        )}
+
+        {/* Admin Teacher Accounts Management View */}
+        {showAdminUsersView && (
+          <div className="admin-users-panel" data-testid="admin-users-panel">
+            {/* Invite Code Config Card */}
+            <div className="admin-users-card">
+              <div className="admin-users-card-head">
+                <div>
+                  <h3>Mã mời đăng ký nhanh (Invite Code)</h3>
+                  <p>
+                    Giáo viên tự đăng ký không có mã mời sẽ ở trạng thái{' '}
+                    <strong>Chờ Admin duyệt</strong>. Nếu nhập đúng mã mời, tài
+                    khoản sẽ kích hoạt ngay.
+                  </p>
+                </div>
+              </div>
+
+              <form
+                className="admin-invite-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleSaveInviteCode(adminInviteCode.trim() || null);
+                }}
+              >
+                <input
+                  type="text"
+                  className="live-input"
+                  data-testid="input-admin-invite-code"
+                  value={adminInviteCode}
+                  onChange={(e) => setAdminInviteCodeState(e.target.value)}
+                  placeholder="VD: KLASWELL2026 (bỏ trống nếu chỉ duyệt tay)"
+                  maxLength={40}
+                />
+                <button
+                  type="submit"
+                  className="dashboard-btn is-primary"
+                  data-testid="btn-save-invite-code"
+                  disabled={isUserActionBusy}
+                >
+                  Lưu mã mời
+                </button>
+                {savedInviteCode && (
+                  <>
+                    <button
+                      type="button"
+                      className="dashboard-btn is-secondary"
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(savedInviteCode);
+                          setCopiedInviteCode(true);
+                          window.setTimeout(() => setCopiedInviteCode(false), 1800);
+                        } catch {
+                          // Ignore
+                        }
+                      }}
+                    >
+                      {copiedInviteCode ? <Check size={14} /> : <Copy size={14} />}
+                      <span>{copiedInviteCode ? 'Đã chép' : 'Chép mã'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="dashboard-btn is-danger"
+                      disabled={isUserActionBusy}
+                      onClick={() => void handleSaveInviteCode(null)}
+                    >
+                      Xóa mã
+                    </button>
+                  </>
+                )}
+              </form>
+            </div>
+
+            {/* Direct Admin Create Teacher Form */}
+            <div className="admin-users-card">
+              <div className="admin-users-card-head">
+                <div>
+                  <h3>Tạo nhanh tài khoản Giáo viên (Kích hoạt ngay)</h3>
+                  <p>
+                    Cấp trực tiếp tên đăng nhập &amp; mật khẩu cho giáo viên mà
+                    không cần bước chờ duyệt.
+                  </p>
+                </div>
+              </div>
+              <form
+                className="admin-create-user-form"
+                onSubmit={handleAdminCreateTeacher}
+                data-testid="admin-create-user-form"
+              >
+                <input
+                  type="text"
+                  className="live-input"
+                  data-testid="input-admin-new-username"
+                  value={newUserUsername}
+                  onChange={(e) => setNewUserUsername(e.target.value)}
+                  placeholder="Tên đăng nhập (vd: co_lan)"
+                  required
+                />
+                <input
+                  type="text"
+                  className="live-input"
+                  data-testid="input-admin-new-displayname"
+                  value={newUserDisplayName}
+                  onChange={(e) => setNewUserDisplayName(e.target.value)}
+                  placeholder="Tên hiển thị (vd: Cô Lan)"
+                />
+                <input
+                  type="text"
+                  className="live-input"
+                  data-testid="input-admin-new-password"
+                  value={newUserPassword}
+                  onChange={(e) => setNewUserPassword(e.target.value)}
+                  placeholder="Mật khẩu (>= 6 ký tự)"
+                  required
+                />
+                <button
+                  type="submit"
+                  className="dashboard-btn is-primary"
+                  data-testid="btn-admin-create-user"
+                  disabled={isUserActionBusy}
+                >
+                  <UserPlus size={15} />
+                  <span>Tạo tài khoản</span>
+                </button>
+              </form>
+            </div>
+
+            {/* Teacher Accounts List */}
+            <div className="admin-users-card">
+              <div className="admin-users-list-header">
+                <h3>Danh sách tài khoản Giáo viên ({adminUsers.length})</h3>
+                <div className="dashboard-search-box admin-users-search">
+                  <Search size={15} className="dashboard-search-icon" />
+                  <input
+                    type="text"
+                    className="dashboard-search-input"
+                    value={userSearchQuery}
+                    onChange={(e) => setUserSearchQuery(e.target.value)}
+                    placeholder="Tìm theo username hoặc tên..."
+                  />
+                </div>
+              </div>
+
+              {filteredAdminUsers.length === 0 ? (
+                <p className="admin-users-empty">
+                  {adminUsers.length === 0
+                    ? 'Chưa có giáo viên nào đăng ký tài khoản.'
+                    : 'Không tìm thấy tài khoản phù hợp.'}
+                </p>
+              ) : (
+                <div className="admin-users-list">
+                  {filteredAdminUsers.map((user) => {
+                    const meta = getAccountStatusMeta(user.status);
+                    const isResettingThis = resettingUserId === user.id;
+                    return (
+                      <div
+                        key={user.id}
+                        className={`admin-user-row is-${user.status}`}
+                        data-testid={`admin-user-row-${user.username}`}
+                      >
+                        <div className="admin-user-info">
+                          <div className="admin-user-title-line">
+                            <strong>{user.displayName}</strong>
+                            <span className="admin-user-username">
+                              @{user.username}
+                            </span>
+                            <span className={`auth-status-badge is-${meta.tone}`}>
+                              {meta.label}
+                            </span>
+                          </div>
+                          <div className="admin-user-meta-line">
+                            <span>
+                              Tạo lúc{' '}
+                              {new Date(user.createdAt).toLocaleDateString('vi-VN')}
+                            </span>
+                            {user.lastLoginAt && (
+                              <>
+                                <span>•</span>
+                                <span>
+                                  Đăng nhập gần nhất:{' '}
+                                  {new Date(user.lastLoginAt).toLocaleString('vi-VN')}
+                                </span>
+                              </>
+                            )}
+                          </div>
+
+                          {isResettingThis && (
+                            <form
+                              className="admin-reset-pwd-inline"
+                              onSubmit={handleAdminResetUserPassword}
+                            >
+                              <input
+                                type="text"
+                                className="live-input"
+                                data-testid={`input-reset-pwd-${user.username}`}
+                                value={resetUserPasswordInput}
+                                onChange={(e) =>
+                                  setResetUserPasswordInput(e.target.value)
+                                }
+                                placeholder="Nhập mật khẩu mới (>= 6 ký tự)..."
+                                autoFocus
+                                required
+                              />
+                              <button
+                                type="submit"
+                                className="dashboard-btn is-primary"
+                                disabled={isUserActionBusy}
+                              >
+                                Lưu
+                              </button>
+                              <button
+                                type="button"
+                                className="dashboard-btn is-secondary"
+                                onClick={() => {
+                                  setResettingUserId(null);
+                                  setResetUserPasswordInput('');
+                                }}
+                              >
+                                Hủy
+                              </button>
+                            </form>
+                          )}
+                        </div>
+
+                        <div className="admin-user-actions">
+                          {user.status !== 'active' && (
+                            <button
+                              type="button"
+                              className="dashboard-btn is-primary"
+                              data-testid={`btn-approve-user-${user.username}`}
+                              disabled={isUserActionBusy}
+                              onClick={() =>
+                                void handleAdminChangeUserStatus(user, 'active')
+                              }
+                            >
+                              <Check size={14} />
+                              <span>
+                                {user.status === 'pending' ? 'Duyệt' : 'Mở khóa'}
+                              </span>
+                            </button>
+                          )}
+
+                          {user.status === 'active' && (
+                            <button
+                              type="button"
+                              className="dashboard-btn is-secondary"
+                              data-testid={`btn-disable-user-${user.username}`}
+                              disabled={isUserActionBusy}
+                              onClick={() =>
+                                void handleAdminChangeUserStatus(user, 'disabled')
+                              }
+                            >
+                              <Lock size={14} />
+                              <span>Khóa</span>
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            className="dashboard-btn is-secondary"
+                            data-testid={`btn-reset-pwd-${user.username}`}
+                            disabled={isUserActionBusy}
+                            onClick={() => {
+                              setResettingUserId(user.id);
+                              setResetUserPasswordInput('');
+                            }}
+                          >
+                            <KeyRound size={14} />
+                            <span>Đặt lại MK</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            className="dashboard-btn is-danger"
+                            data-testid={`btn-delete-user-${user.username}`}
+                            disabled={isUserActionBusy}
+                            onClick={() => setUserPendingDelete(user)}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -1175,6 +1737,23 @@ export const ClassroomDashboard: React.FC<ClassroomDashboardProps> = ({
         }}
         onCancel={() => {
           if (!isDeleting) setConfirmCleanupIdle(false);
+        }}
+      />
+
+      {/* Delete Teacher Account Confirmation */}
+      <ConfirmModal
+        isOpen={userPendingDelete !== null}
+        title={`Xóa tài khoản @${userPendingDelete?.username ?? ''}?`}
+        description={`Tài khoản của giáo viên "${
+          userPendingDelete?.displayName ?? ''
+        }" sẽ bị xóa khỏi hệ thống và không thể đăng nhập tạo lớp nữa.`}
+        confirmLabel={isUserActionBusy ? 'Đang xóa...' : 'Xóa tài khoản'}
+        cancelLabel="Hủy"
+        onConfirm={() => {
+          void handleConfirmDeleteUser();
+        }}
+        onCancel={() => {
+          if (!isUserActionBusy) setUserPendingDelete(null);
         }}
       />
     </main>

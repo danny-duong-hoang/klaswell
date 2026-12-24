@@ -30,6 +30,7 @@ import { ReadingPageModal } from './components/ReadingPageModal';
 import { ReadingTextStage } from './components/ReadingTextStage';
 import { SettingsModal } from './components/SettingsModal';
 import { StudentToolbar } from './components/StudentToolbar';
+import { TeacherAuthModal } from './components/TeacherAuthModal';
 import { TeacherPanel } from './components/TeacherPanel';
 import { ToolScopeModal } from './components/ToolScopeModal';
 import { VerticalToolSidebar } from './components/VerticalToolSidebar';
@@ -85,6 +86,7 @@ import type {
   LaserPointerState,
   ReadingTextDocument,
   RoomSummary,
+  TeacherAccount,
   ToolType,
   WorkSnapshot,
   WorksheetPage,
@@ -100,8 +102,10 @@ import {
   createLiveRoom,
   deleteLiveRoom,
   deleteRoomAudio,
+  fetchCurrentAccount,
   getSavedStudentIdentity,
   getTeacherTokenForRoom,
+  isLiveBackendConfigured,
   joinLiveRoom,
   loadRemoteRoomPages,
   removeTeacherTokenForRoom,
@@ -222,6 +226,14 @@ export const App: React.FC = () => {
     const viewParam = new URLSearchParams(window.location.search).get('view');
     return cleanPath === '/dashboard' || viewParam === 'dashboard';
   });
+  const [teacherAccount, setTeacherAccount] = useState<TeacherAccount | null>(
+    null
+  );
+  const [showTeacherAuthModal, setShowTeacherAuthModal] =
+    useState<boolean>(false);
+  const [teacherAuthInitialMode, setTeacherAuthInitialMode] = useState<
+    'login' | 'register'
+  >('login');
   const [showLiveModal, setShowLiveModal] = useState<boolean>(false);
   const [showPageScopeModal, setShowPageScopeModal] = useState<boolean>(false);
   const [showToolScopeModal, setShowToolScopeModal] = useState<boolean>(false);
@@ -675,6 +687,16 @@ export const App: React.FC = () => {
   }, []);
 
   // Auto-detect ?room=CODE invite link on startup
+  useEffect(() => {
+    if (isLiveBackendConfigured()) {
+      void fetchCurrentAccount()
+        .then((user) => {
+          if (user) setTeacherAccount(user);
+        })
+        .catch(() => {});
+    }
+  }, []);
+
   useEffect(() => {
     const cleanPath = window.location.pathname.replace(/\/+$/, '');
     const params = new URLSearchParams(window.location.search);
@@ -2596,6 +2618,35 @@ export const App: React.FC = () => {
             {(!liveSession || liveSession.role === 'teacher') && (
               <button
                 type="button"
+                className={`teacher-toggle-btn account-nav-btn ${
+                  teacherAccount ? 'is-signed-in' : ''
+                }`}
+                data-testid="btn-open-teacher-auth"
+                onClick={() => {
+                  setTeacherAuthInitialMode('login');
+                  setShowTeacherAuthModal(true);
+                }}
+                title={
+                  teacherAccount
+                    ? `Tài khoản Giáo viên: ${teacherAccount.displayName} (@${teacherAccount.username})`
+                    : 'Đăng nhập hoặc đăng ký tài khoản Giáo viên'
+                }
+              >
+                <UserCheck size={16} />
+                <span>
+                  {teacherAccount ? `@${teacherAccount.username}` : 'Tài khoản GV'}
+                </span>
+                {teacherAccount && teacherAccount.status !== 'active' && (
+                  <span
+                    className={`account-nav-dot is-${teacherAccount.status}`}
+                  />
+                )}
+              </button>
+            )}
+
+            {(!liveSession || liveSession.role === 'teacher') && (
+              <button
+                type="button"
                 className={`teacher-toggle-btn dashboard-nav-btn ${
                   isDashboardView ? 'is-open' : ''
                 }`}
@@ -2860,6 +2911,11 @@ export const App: React.FC = () => {
         <ClassroomDashboard
           currentRoomCode={liveSession?.code ?? null}
           currentRole={liveSession?.role ?? null}
+          teacherAccount={teacherAccount}
+          onOpenAuthModal={(mode = 'login') => {
+            setTeacherAuthInitialMode(mode);
+            setShowTeacherAuthModal(true);
+          }}
           onBackToWorkspace={handleCloseDashboard}
           onOpenCreateRoom={() => {
             justEnteredRoomFromModalRef.current = false;
@@ -3475,6 +3531,12 @@ export const App: React.FC = () => {
         isBusy={liveBusy}
         busyStatus={liveBusyStatus}
         errorMessage={liveModalError}
+        teacherAccount={teacherAccount}
+        onOpenAuthModal={(mode = 'login') => {
+          setTeacherAuthInitialMode(mode);
+          setShowTeacherAuthModal(true);
+        }}
+        onAccountUpdated={(updated) => setTeacherAccount(updated)}
         onCreateRoom={handleCreateLiveRoom}
         onJoinRoom={handleJoinLiveRoom}
         onClose={() => {
@@ -3484,6 +3546,15 @@ export const App: React.FC = () => {
             setIsDashboardView(false);
           }
         }}
+      />
+
+      {/* Teacher Account Auth & Profile Modal */}
+      <TeacherAuthModal
+        isOpen={showTeacherAuthModal}
+        initialMode={teacherAuthInitialMode}
+        account={teacherAccount}
+        onAccountChanged={(nextAcc) => setTeacherAccount(nextAcc)}
+        onClose={() => setShowTeacherAuthModal(false)}
       />
 
       {/* App Settings Modal */}

@@ -310,10 +310,24 @@ export interface DashboardStudentSummary {
   updatedAt: number;
 }
 
+export type AccountStatus = 'pending' | 'active' | 'disabled';
+
+export interface TeacherAccount {
+  id: string;
+  username: string;
+  displayName: string;
+  status: AccountStatus;
+  createdAt: number;
+  updatedAt: number;
+  lastLoginAt: number | null;
+}
+
 export interface DashboardRoomItem {
   code: string;
   title: string;
   teacherName: string;
+  ownerUserId?: string | null;
+  ownerUsername?: string | null;
   collaborationMode: CollaborationMode;
   teacherOnline: boolean;
   onlineStudents: number;

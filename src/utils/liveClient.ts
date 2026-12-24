@@ -1,4 +1,5 @@
 import type {
+  AccountStatus,
   AudioAsset,
   CollaborationMode,
   DashboardRoomItem,
@@ -7,6 +8,7 @@ import type {
   ReadingTextDocument,
   RemotePageMeta,
   RoomSummary,
+  TeacherAccount,
   WorksheetPage,
 } from '../types';
 import {
@@ -19,6 +21,7 @@ const STORAGE_TEACHER_TOKENS_KEY = 'klaswell.live.teacherTokens.v1';
 const STORAGE_STUDENT_IDENTITY_KEY = 'klaswell.live.studentIdentity.v1';
 const STORAGE_API_OVERRIDE_KEY = 'klaswell.liveApiUrl';
 const SESSION_ADMIN_PASSWORD_KEY = 'klaswell.live.adminPassword.v1';
+const STORAGE_AUTH_TOKEN_KEY = 'klaswell.auth.token.v1';
 
 export function getLiveApiBaseUrl(): string {
   try {
@@ -49,6 +52,31 @@ export function getLiveApiBaseUrl(): string {
 
 export function isLiveBackendConfigured(): boolean {
   return getLiveApiBaseUrl().length > 0;
+}
+
+export function saveAuthToken(token: string): void {
+  try {
+    window.localStorage.setItem(STORAGE_AUTH_TOKEN_KEY, token);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function getAuthToken(): string | null {
+  try {
+    const val = window.localStorage.getItem(STORAGE_AUTH_TOKEN_KEY);
+    return val && val.trim() ? val.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearAuthToken(): void {
+  try {
+    window.localStorage.removeItem(STORAGE_AUTH_TOKEN_KEY);
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 export function saveTeacherTokenForRoom(code: string, token: string): void {
@@ -182,15 +210,21 @@ function requireBaseUrl(): string {
 
 export async function deleteLiveRoom(
   code: string,
-  teacherToken: string
+  teacherToken?: string | null
 ): Promise<void> {
   const base = requireBaseUrl();
   const cleanCode = encodeURIComponent(code.trim().toUpperCase());
+  const headers: Record<string, string> = {};
+  if (teacherToken) {
+    headers['X-Teacher-Token'] = teacherToken;
+  }
+  const authToken = getAuthToken();
+  if (authToken) {
+    headers['Authorization'] = `Bearer ${authToken}`;
+  }
   const res = await fetch(`${base}/api/rooms/${cleanCode}`, {
     method: 'DELETE',
-    headers: {
-      'X-Teacher-Token': teacherToken,
-    },
+    headers,
   });
   await parseJsonOrThrow<{ ok: boolean }>(res);
 }
@@ -219,12 +253,147 @@ export async function createLiveRoom(params: {
   collaborationMode: CollaborationMode;
 }): Promise<{ code: string; teacherToken: string; room: RoomSummary }> {
   const base = requireBaseUrl();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  const authToken = getAuthToken();
+  if (authToken) {
+    headers['Authorization'] = `Bearer ${authToken}`;
+  }
   const res = await fetch(`${base}/api/rooms`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(params),
+  });
+  return parseJsonOrThrow(res);
+}
+
+export async function registerTeacherAccount(params: {
+  username: string;
+  displayName?: string;
+  password: string;
+  inviteCode?: string;
+}): Promise<{ user: TeacherAccount; token: string }> {
+  const base = requireBaseUrl();
+  const res = await fetch(`${base}/api/auth/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
   });
-  return parseJsonOrThrow(res);
+  const data = await parseJsonOrThrow<{ user: TeacherAccount; token: string }>(
+    res
+  );
+  saveAuthToken(data.token);
+  return data;
+}
+
+export async function loginTeacherAccount(params: {
+  username: string;
+  password: string;
+}): Promise<{ user: TeacherAccount; token: string }> {
+  const base = requireBaseUrl();
+  const res = await fetch(`${base}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const data = await parseJsonOrThrow<{ user: TeacherAccount; token: string }>(
+    res
+  );
+  saveAuthToken(data.token);
+  return data;
+}
+
+export async function fetchCurrentAccount(): Promise<TeacherAccount | null> {
+  const token = getAuthToken();
+  if (!token) return null;
+  const base = requireBaseUrl();
+  const res = await fetch(`${base}/api/auth/me`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (res.status === 401) {
+    clearAuthToken();
+    return null;
+  }
+  const data = await parseJsonOrThrow<{ user: TeacherAccount }>(res);
+  return data.user;
+}
+
+export async function activatePendingAccount(
+  inviteCode: string
+): Promise<TeacherAccount> {
+  const token = getAuthToken();
+  if (!token) {
+    throw new Error('Vui lòng đăng nhập tài khoản trước.');
+  }
+  const base = requireBaseUrl();
+  const res = await fetch(`${base}/api/auth/activate`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ inviteCode }),
+  });
+  const data = await parseJsonOrThrow<{ user: TeacherAccount }>(res);
+  return data.user;
+}
+
+export async function updateOwnAccountProfile(params: {
+  displayName?: string;
+  currentPassword?: string;
+  newPassword?: string;
+}): Promise<TeacherAccount> {
+  const token = getAuthToken();
+  if (!token) {
+    throw new Error('Vui lòng đăng nhập tài khoản trước.');
+  }
+  const base = requireBaseUrl();
+  const res = await fetch(`${base}/api/auth/profile`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(params),
+  });
+  const data = await parseJsonOrThrow<{
+    user: TeacherAccount;
+    token?: string;
+  }>(res);
+  if (data.token) {
+    saveAuthToken(data.token);
+  }
+  return data.user;
+}
+
+export async function requestOwnerRoomTeacherAccess(
+  code: string
+): Promise<{ code: string; teacherToken: string; teacherName: string }> {
+  const token = getAuthToken();
+  if (!token) {
+    throw new Error('Vui lòng đăng nhập tài khoản Giáo viên.');
+  }
+  const base = requireBaseUrl();
+  const cleanCode = encodeURIComponent(code.trim().toUpperCase());
+  const res = await fetch(`${base}/api/rooms/${cleanCode}/owner-access`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+  const data = await parseJsonOrThrow<{
+    ok: boolean;
+    code: string;
+    teacherToken: string;
+    teacherName: string;
+  }>(res);
+  saveTeacherTokenForRoom(data.code, data.teacherToken);
+  return {
+    code: data.code,
+    teacherToken: data.teacherToken,
+    teacherName: data.teacherName,
+  };
 }
 
 export async function fetchLiveRoom(
@@ -531,14 +700,21 @@ export async function fetchMyDashboardRooms(): Promise<{
     code,
     teacherToken,
   }));
-  if (entries.length === 0) {
+  const authToken = getAuthToken();
+  if (entries.length === 0 && !authToken) {
     return { rooms: [], expiredCodes: [], serverTime: Date.now() };
   }
 
   const base = requireBaseUrl();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (authToken) {
+    headers['Authorization'] = `Bearer ${authToken}`;
+  }
   const res = await fetch(`${base}/api/dashboard/my-rooms`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify({ rooms: entries }),
   });
   const data = await parseJsonOrThrow<{
@@ -656,4 +832,100 @@ export async function requestAdminRoomTeacherAccess(
   }>(res);
   saveTeacherTokenForRoom(data.code, data.teacherToken);
   return { code: data.code, teacherToken: data.teacherToken };
+}
+
+export async function fetchAdminUsers(adminPassword: string): Promise<{
+  users: TeacherAccount[];
+  inviteCode: string | null;
+}> {
+  const base = requireBaseUrl();
+  const res = await fetch(`${base}/api/admin/users`, {
+    headers: {
+      'X-Admin-Password': adminPassword,
+    },
+  });
+  return parseJsonOrThrow<{
+    users: TeacherAccount[];
+    inviteCode: string | null;
+  }>(res);
+}
+
+export async function createAdminUser(
+  adminPassword: string,
+  params: {
+    username: string;
+    displayName?: string;
+    password: string;
+    status?: AccountStatus;
+  }
+): Promise<TeacherAccount> {
+  const base = requireBaseUrl();
+  const res = await fetch(`${base}/api/admin/users`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Admin-Password': adminPassword,
+    },
+    body: JSON.stringify(params),
+  });
+  const data = await parseJsonOrThrow<{ user: TeacherAccount }>(res);
+  return data.user;
+}
+
+export async function updateAdminUser(
+  adminPassword: string,
+  userId: string,
+  patch: {
+    status?: AccountStatus;
+    displayName?: string;
+    newPassword?: string;
+  }
+): Promise<TeacherAccount> {
+  const base = requireBaseUrl();
+  const res = await fetch(
+    `${base}/api/admin/users/${encodeURIComponent(userId)}`,
+    {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Admin-Password': adminPassword,
+      },
+      body: JSON.stringify(patch),
+    }
+  );
+  const data = await parseJsonOrThrow<{ user: TeacherAccount }>(res);
+  return data.user;
+}
+
+export async function deleteAdminUser(
+  adminPassword: string,
+  userId: string
+): Promise<void> {
+  const base = requireBaseUrl();
+  const res = await fetch(
+    `${base}/api/admin/users/${encodeURIComponent(userId)}`,
+    {
+      method: 'DELETE',
+      headers: {
+        'X-Admin-Password': adminPassword,
+      },
+    }
+  );
+  await parseJsonOrThrow<{ ok: boolean }>(res);
+}
+
+export async function setAdminInviteCode(
+  adminPassword: string,
+  inviteCode: string | null
+): Promise<{ inviteCode: string | null }> {
+  const base = requireBaseUrl();
+  const res = await fetch(`${base}/api/admin/invite-code`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Admin-Password': adminPassword,
+    },
+    body: JSON.stringify({ inviteCode }),
+  });
+  return parseJsonOrThrow<{ ok: boolean; inviteCode: string | null }>(res);
 }

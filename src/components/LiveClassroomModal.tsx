@@ -1,15 +1,26 @@
 import React, { useEffect, useState } from 'react';
 import {
   Check,
+  Clock,
   Copy,
   GraduationCap,
   Loader2,
+  Lock,
+  LogIn,
   Radio,
+  RefreshCw,
+  ShieldAlert,
+  UserCheck,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
-import type { CollaborationMode } from '../types';
-import { getLiveApiBaseUrl } from '../utils/liveClient';
+import type { CollaborationMode, TeacherAccount } from '../types';
+import {
+  activatePendingAccount,
+  fetchCurrentAccount,
+  getLiveApiBaseUrl,
+} from '../utils/liveClient';
 
 interface LiveClassroomModalProps {
   isOpen: boolean;
@@ -20,6 +31,9 @@ interface LiveClassroomModalProps {
   isBusy: boolean;
   busyStatus: string | null;
   errorMessage: string | null;
+  teacherAccount: TeacherAccount | null;
+  onOpenAuthModal: (mode?: 'login' | 'register') => void;
+  onAccountUpdated: (account: TeacherAccount | null) => void;
   onCreateRoom: (params: {
     title: string;
     teacherName: string;
@@ -39,13 +53,18 @@ export const LiveClassroomModal: React.FC<LiveClassroomModalProps> = ({
   isBusy,
   busyStatus,
   errorMessage,
+  teacherAccount,
+  onOpenAuthModal,
+  onAccountUpdated,
   onCreateRoom,
   onJoinRoom,
   onClose,
 }) => {
   const [tab, setTab] = useState<'create' | 'join'>(initialTab);
   const [title, setTitle] = useState('Lớp học trực tuyến');
-  const [teacherName, setTeacherName] = useState('Giáo viên');
+  const [teacherName, setTeacherName] = useState(
+    teacherAccount?.displayName || 'Giáo viên'
+  );
   const [collaborationMode, setCollaborationMode] =
     useState<CollaborationMode>('individual');
 
@@ -53,6 +72,10 @@ export const LiveClassroomModal: React.FC<LiveClassroomModalProps> = ({
   const [studentName, setStudentName] = useState('');
   const [createdCode, setCreatedCode] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
+
+  const [inlineInviteCode, setInlineInviteCode] = useState('');
+  const [authActionBusy, setAuthActionBusy] = useState(false);
+  const [authActionError, setAuthActionError] = useState<string | null>(null);
 
   const [showEndpointConfig, setShowEndpointConfig] = useState(false);
   const [apiUrlInput, setApiUrlInput] = useState(() => getLiveApiBaseUrl());
@@ -65,7 +88,12 @@ export const LiveClassroomModal: React.FC<LiveClassroomModalProps> = ({
     }
     setCreatedCode(null);
     setCopiedLink(false);
-  }, [isOpen, initialTab, initialJoinCode]);
+    setAuthActionError(null);
+    setInlineInviteCode('');
+    if (teacherAccount?.displayName) {
+      setTeacherName(teacherAccount.displayName);
+    }
+  }, [isOpen, initialTab, initialJoinCode, teacherAccount?.displayName]);
 
   if (!isOpen) return null;
 
@@ -239,102 +267,263 @@ export const LiveClassroomModal: React.FC<LiveClassroomModalProps> = ({
             </div>
           </div>
         ) : tab === 'create' ? (
-          <form className="live-form" onSubmit={handleCreateSubmit}>
-            <label className="live-field">
-              <span>Tên buổi học</span>
-              <input
-                type="text"
-                className="live-input"
-                data-testid="input-room-title"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="VD: YLE Movers - Listening Part 5"
-                maxLength={80}
-              />
-            </label>
-
-            <label className="live-field">
-              <span>Tên hiển thị của giáo viên</span>
-              <input
-                type="text"
-                className="live-input"
-                data-testid="input-teacher-name"
-                value={teacherName}
-                onChange={(e) => setTeacherName(e.target.value)}
-                placeholder="Giáo viên"
-                maxLength={40}
-              />
-            </label>
-
-            <div className="live-field">
-              <span>Chế độ làm bài</span>
-              <div className="live-mode-options">
-                <label
-                  className={`live-mode-card ${
-                    collaborationMode === 'individual' ? 'is-selected' : ''
-                  }`}
+          !teacherAccount ? (
+            <div className="live-auth-gate-card" data-testid="live-create-auth-gate">
+              <div className="live-auth-gate-icon">
+                <Lock size={24} />
+              </div>
+              <h3>Cần tài khoản Giáo viên để tạo lớp Live</h3>
+              <p>
+                Học sinh vẫn vào lớp tự do bằng link/mã lớp và ai cũng có thể
+                dùng bảng dạy offline. Riêng việc tạo phòng học Live cần đăng
+                nhập tài khoản Giáo viên đã được duyệt.
+              </p>
+              <div className="live-auth-gate-actions">
+                <button
+                  type="button"
+                  className="modal-btn is-primary"
+                  data-testid="btn-gate-login"
+                  onClick={() => onOpenAuthModal('login')}
                 >
-                  <input
-                    type="radio"
-                    name="collab-mode"
-                    checked={collaborationMode === 'individual'}
-                    onChange={() => setCollaborationMode('individual')}
-                  />
-                  <div>
-                    <strong>Mỗi học sinh làm bài riêng</strong>
-                    <p>
-                      Phù hợp dạy cả lớp: học sinh không thấy bài nhau, giáo viên bấm
-                      từng tên để theo dõi &amp; chấm trực tiếp.
-                    </p>
-                  </div>
-                </label>
-                <label
-                  className={`live-mode-card ${
-                    collaborationMode === 'shared' ? 'is-selected' : ''
-                  }`}
+                  <LogIn size={15} />
+                  <span>Đăng nhập</span>
+                </button>
+                <button
+                  type="button"
+                  className="modal-btn is-cancel"
+                  data-testid="btn-gate-register"
+                  onClick={() => onOpenAuthModal('register')}
                 >
-                  <input
-                    type="radio"
-                    name="collab-mode"
-                    checked={collaborationMode === 'shared'}
-                    onChange={() => setCollaborationMode('shared')}
-                  />
-                  <div>
-                    <strong>Làm chung trên 1 bảng (Dạy 1-1)</strong>
-                    <p>
-                      Giáo viên và học sinh cùng tô, nối dây và viết trực tiếp trên cùng
-                      một trang đề theo thời gian thực.
-                    </p>
-                  </div>
-                </label>
+                  <UserPlus size={15} />
+                  <span>Đăng ký tài khoản GV</span>
+                </button>
               </div>
             </div>
-
-            <div className="live-assets-summary">
-              {hasLocalPages
-                ? `Sẽ tự động đưa bộ đề hiện tại${hasLocalAudio ? ' và file audio' : ''} lên lớp học.`
-                : 'Bạn chưa nạp trang đề — vẫn có thể tạo phòng trước rồi tải PDF/ảnh lên sau.'}
-            </div>
-
-            <div className="modal-actions">
-              <button
-                type="button"
-                className="modal-btn is-cancel"
-                onClick={onClose}
-                disabled={isBusy}
+          ) : teacherAccount.status !== 'active' ? (
+            <div className="live-auth-gate-card" data-testid="live-create-status-gate">
+              <div
+                className={`live-auth-gate-icon ${
+                  teacherAccount.status === 'pending' ? 'is-warning' : 'is-danger'
+                }`}
               >
-                Hủy
-              </button>
-              <button
-                type="submit"
-                className="modal-btn is-primary"
-                data-testid="btn-submit-create-room"
-                disabled={isBusy}
-              >
-                {isBusy ? 'Đang tạo...' : 'Tạo lớp & Lấy mã'}
-              </button>
+                {teacherAccount.status === 'pending' ? (
+                  <Clock size={24} />
+                ) : (
+                  <ShieldAlert size={24} />
+                )}
+              </div>
+              <h3>
+                {teacherAccount.status === 'pending'
+                  ? `Tài khoản @${teacherAccount.username} đang chờ duyệt`
+                  : `Tài khoản @${teacherAccount.username} đang bị tạm khóa`}
+              </h3>
+              <p>
+                {teacherAccount.status === 'pending'
+                  ? 'Bạn cần Admin duyệt tài khoản (hoặc nhập Mã mời từ Admin) để mở quyền tạo Phòng học Live.'
+                  : 'Tài khoản này đã bị Admin tạm khóa quyền tạo phòng học Live.'}
+              </p>
+
+              {authActionError && (
+                <div className="teacher-alert is-error" role="alert">
+                  {authActionError}
+                </div>
+              )}
+
+              {teacherAccount.status === 'pending' && (
+                <form
+                  className="auth-invite-redeem-row"
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!inlineInviteCode.trim()) return;
+                    setAuthActionBusy(true);
+                    setAuthActionError(null);
+                    try {
+                      const updated = await activatePendingAccount(
+                        inlineInviteCode.trim()
+                      );
+                      onAccountUpdated(updated);
+                      setInlineInviteCode('');
+                    } catch (err) {
+                      setAuthActionError(
+                        err instanceof Error
+                          ? err.message
+                          : 'Không thể kích hoạt bằng mã mời.'
+                      );
+                    } finally {
+                      setAuthActionBusy(false);
+                    }
+                  }}
+                >
+                  <input
+                    type="text"
+                    className="live-input"
+                    value={inlineInviteCode}
+                    onChange={(e) => setInlineInviteCode(e.target.value)}
+                    placeholder="Nhập Mã mời nếu có..."
+                  />
+                  <button
+                    type="submit"
+                    className="live-copy-btn"
+                    disabled={authActionBusy || !inlineInviteCode.trim()}
+                  >
+                    Kích hoạt
+                  </button>
+                </form>
+              )}
+
+              <div className="live-auth-gate-actions">
+                <button
+                  type="button"
+                  className="modal-btn is-cancel"
+                  onClick={async () => {
+                    setAuthActionBusy(true);
+                    setAuthActionError(null);
+                    try {
+                      const fresh = await fetchCurrentAccount();
+                      onAccountUpdated(fresh);
+                    } catch (err) {
+                      setAuthActionError(
+                        err instanceof Error
+                          ? err.message
+                          : 'Không kiểm tra được trạng thái.'
+                      );
+                    } finally {
+                      setAuthActionBusy(false);
+                    }
+                  }}
+                  disabled={authActionBusy}
+                >
+                  <RefreshCw
+                    size={14}
+                    className={authActionBusy ? 'spin-icon' : ''}
+                  />
+                  <span>Kiểm tra lại</span>
+                </button>
+                <button
+                  type="button"
+                  className="modal-btn is-primary"
+                  onClick={() => onOpenAuthModal('login')}
+                >
+                  <UserCheck size={15} />
+                  <span>Quản lý tài khoản</span>
+                </button>
+              </div>
             </div>
-          </form>
+          ) : (
+            <form className="live-form" onSubmit={handleCreateSubmit}>
+              <div className="live-signed-in-strip">
+                <div className="live-signed-in-user">
+                  <UserCheck size={15} />
+                  <span>
+                    Giáo viên: <strong>{teacherAccount.displayName}</strong> (
+                    @{teacherAccount.username})
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="live-link-btn"
+                  onClick={() => onOpenAuthModal('login')}
+                >
+                  Đổi tài khoản
+                </button>
+              </div>
+
+              <label className="live-field">
+                <span>Tên buổi học</span>
+                <input
+                  type="text"
+                  className="live-input"
+                  data-testid="input-room-title"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="VD: YLE Movers - Listening Part 5"
+                  maxLength={80}
+                />
+              </label>
+
+              <label className="live-field">
+                <span>Tên hiển thị của giáo viên</span>
+                <input
+                  type="text"
+                  className="live-input"
+                  data-testid="input-teacher-name"
+                  value={teacherName}
+                  onChange={(e) => setTeacherName(e.target.value)}
+                  placeholder="Giáo viên"
+                  maxLength={40}
+                />
+              </label>
+
+              <div className="live-field">
+                <span>Chế độ làm bài</span>
+                <div className="live-mode-options">
+                  <label
+                    className={`live-mode-card ${
+                      collaborationMode === 'individual' ? 'is-selected' : ''
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="collab-mode"
+                      checked={collaborationMode === 'individual'}
+                      onChange={() => setCollaborationMode('individual')}
+                    />
+                    <div>
+                      <strong>Mỗi học sinh làm bài riêng</strong>
+                      <p>
+                        Phù hợp dạy cả lớp: học sinh không thấy bài nhau, giáo
+                        viên bấm từng tên để theo dõi &amp; chấm trực tiếp.
+                      </p>
+                    </div>
+                  </label>
+                  <label
+                    className={`live-mode-card ${
+                      collaborationMode === 'shared' ? 'is-selected' : ''
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="collab-mode"
+                      checked={collaborationMode === 'shared'}
+                      onChange={() => setCollaborationMode('shared')}
+                    />
+                    <div>
+                      <strong>Làm chung trên 1 bảng (Dạy 1-1)</strong>
+                      <p>
+                        Giáo viên và học sinh cùng tô, nối dây và viết trực tiếp
+                        trên cùng một trang đề theo thời gian thực.
+                      </p>
+                    </div>
+                  </label>
+                </div>
+              </div>
+
+              <div className="live-assets-summary">
+                {hasLocalPages
+                  ? `Sẽ tự động đưa bộ đề hiện tại${hasLocalAudio ? ' và file audio' : ''} lên lớp học.`
+                  : 'Bạn chưa nạp trang đề — vẫn có thể tạo phòng trước rồi tải PDF/ảnh lên sau.'}
+              </div>
+
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="modal-btn is-cancel"
+                  onClick={onClose}
+                  disabled={isBusy}
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  className="modal-btn is-primary"
+                  data-testid="btn-submit-create-room"
+                  disabled={isBusy}
+                >
+                  {isBusy ? 'Đang tạo...' : 'Tạo lớp & Lấy mã'}
+                </button>
+              </div>
+            </form>
+          )
         ) : (
           <form className="live-form" onSubmit={handleJoinSubmit}>
             <label className="live-field">

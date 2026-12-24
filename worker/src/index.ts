@@ -77,10 +77,23 @@ export interface DashboardStudentSummary {
   updatedAt: number;
 }
 
+export type AccountStatus = 'pending' | 'active' | 'disabled';
+
+export interface TeacherAccount {
+  id: string;
+  username: string;
+  displayName: string;
+  status: AccountStatus;
+  createdAt: number;
+  updatedAt: number;
+  lastLoginAt: number | null;
+}
+
 export interface DashboardRoomItem {
   code: string;
   title: string;
   teacherName: string;
+  ownerUserId?: string | null;
   collaborationMode: CollaborationMode;
   teacherOnline: boolean;
   onlineStudents: number;
@@ -99,6 +112,7 @@ export interface DashboardRoomItem {
 
 type WorkerEnv = Env & {
   ADMIN_PASSWORD?: string;
+  AUTH_SECRET?: string;
 };
 
 interface SocketAttachment {
@@ -126,6 +140,7 @@ type RoomMetaRow = {
   title: string;
   teacher_name: string;
   teacher_token_hash: string;
+  owner_user_id?: string | null;
   assets_version: number;
   controls_json: string;
   audio_playback_json: string;
@@ -174,8 +189,193 @@ const ROOM_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours inactivity cleanup
 const MAX_PAGE_BYTES = 7_500_000; // Under 8 MB SQLite row limit
 const MAX_CHUNK_BYTES = 4_500_000;
 const REGISTRY_DO_NAME = '__KLASWELL_REGISTRY__';
+const USER_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+const PBKDF2_ITERATIONS = 100_000;
+const USERNAME_REGEX = /^[a-z0-9_.-]{3,32}$/;
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function hexToBytes(hex: string): Uint8Array {
+  const clean = hex.trim();
+  const len = Math.floor(clean.length / 2);
+  const out = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16) || 0;
+  }
+  return out;
+}
+
+function toBase64Url(input: Uint8Array | string): string {
+  const bytes =
+    typeof input === 'string' ? new TextEncoder().encode(input) : input;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function fromBase64Url(encoded: string): Uint8Array | null {
+  try {
+    const padded = encoded
+      .replace(/-/g, '+')
+      .replace(/_/g, '/')
+      .padEnd(Math.ceil(encoded.length / 4) * 4, '=');
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
+async function hashPasswordPBKDF2(password: string): Promise<string> {
+  const salt = new Uint8Array(16);
+  crypto.getRandomValues(salt);
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(password),
+    'PBKDF2',
+    false,
+    ['deriveBits']
+  );
+  const derived = await crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt,
+      iterations: PBKDF2_ITERATIONS,
+      hash: 'SHA-256',
+    },
+    keyMaterial,
+    256
+  );
+  return `pbkdf2$${PBKDF2_ITERATIONS}$${bytesToHex(salt)}$${bytesToHex(
+    new Uint8Array(derived)
+  )}`;
+}
+
+async function verifyPasswordPBKDF2(
+  password: string,
+  storedHash: string
+): Promise<boolean> {
+  const parts = storedHash.split('$');
+  if (parts.length !== 4 || parts[0] !== 'pbkdf2') return false;
+  const iterations = Number(parts[1]);
+  if (!Number.isFinite(iterations) || iterations < 10_000 || iterations > 500_000) {
+    return false;
+  }
+  const saltHex = parts[2];
+  const expectedHex = parts[3];
+  if (!saltHex || !expectedHex) return false;
+  const salt = hexToBytes(saltHex);
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(password),
+    'PBKDF2',
+    false,
+    ['deriveBits']
+  );
+  const derived = await crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: salt as BufferSource,
+      iterations,
+      hash: 'SHA-256',
+    },
+    keyMaterial,
+    256
+  );
+  const candidateHex = bytesToHex(new Uint8Array(derived));
+  return constantTimeEqual(candidateHex, expectedHex);
+}
+
+interface AuthTokenPayload {
+  sub: string;
+  un: string;
+  tv: number;
+  iat: number;
+  exp: number;
+}
+
+async function signAuthToken(
+  payload: AuthTokenPayload,
+  secret: string
+): Promise<string> {
+  const headerB64 = toBase64Url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+  const payloadB64 = toBase64Url(JSON.stringify(payload));
+  const signingInput = `${headerB64}.${payloadB64}`;
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sig = await crypto.subtle.sign(
+    'HMAC',
+    key,
+    new TextEncoder().encode(signingInput)
+  );
+  return `${signingInput}.${toBase64Url(new Uint8Array(sig))}`;
+}
+
+async function verifyAuthToken(
+  token: string,
+  secret: string
+): Promise<AuthTokenPayload | null> {
+  const parts = token.trim().split('.');
+  if (parts.length !== 3) return null;
+  const [headerB64, payloadB64, sigB64] = parts;
+  const signingInput = `${headerB64}.${payloadB64}`;
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const expectedSig = await crypto.subtle.sign(
+    'HMAC',
+    key,
+    new TextEncoder().encode(signingInput)
+  );
+  const expectedSigB64 = toBase64Url(new Uint8Array(expectedSig));
+  if (!constantTimeEqual(sigB64, expectedSigB64)) return null;
+
+  const payloadBytes = fromBase64Url(payloadB64);
+  if (!payloadBytes) return null;
+  try {
+    const parsed = JSON.parse(
+      new TextDecoder().decode(payloadBytes)
+    ) as AuthTokenPayload;
+    if (
+      !parsed ||
+      typeof parsed.sub !== 'string' ||
+      typeof parsed.tv !== 'number' ||
+      typeof parsed.exp !== 'number'
+    ) {
+      return null;
+    }
+    if (Date.now() > parsed.exp) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function extractBearerToken(request: Request): string | null {
+  const auth = request.headers.get('Authorization');
+  if (!auth) return null;
+  const match = auth.match(/^Bearer\s+(.+)$/i);
+  return match ? match[1].trim() : null;
+}
 
 function generateRoomCode(): string {
   const bytes = new Uint8Array(6);
@@ -213,10 +413,13 @@ function constantTimeEqual(a: string, b: string): boolean {
 function withCors(response: Response): Response {
   const headers = new Headers(response.headers);
   headers.set('Access-Control-Allow-Origin', '*');
-  headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+  headers.set(
+    'Access-Control-Allow-Methods',
+    'GET, POST, PUT, PATCH, DELETE, OPTIONS'
+  );
   headers.set(
     'Access-Control-Allow-Headers',
-    'Content-Type, X-Teacher-Token, X-Admin-Password, Range'
+    'Content-Type, Authorization, X-Teacher-Token, X-Admin-Password, Range'
   );
   headers.set(
     'Access-Control-Expose-Headers',
@@ -279,6 +482,15 @@ export class ClassroomRoom extends DurableObject<Env> {
     });
   }
 
+  private ensureColumn(table: string, column: string, definition: string): void {
+    const cols = this.sql
+      .exec<{ name: string }>(`PRAGMA table_info(${table})`)
+      .toArray();
+    if (!cols.some((c) => c.name === column)) {
+      this.sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    }
+  }
+
   private ensureSchema(): void {
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS room_meta (
@@ -287,6 +499,7 @@ export class ClassroomRoom extends DurableObject<Env> {
         title TEXT NOT NULL,
         teacher_name TEXT NOT NULL,
         teacher_token_hash TEXT NOT NULL,
+        owner_user_id TEXT,
         assets_version INTEGER NOT NULL DEFAULT 1,
         controls_json TEXT NOT NULL,
         audio_playback_json TEXT NOT NULL,
@@ -343,14 +556,30 @@ export class ClassroomRoom extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS registry_rooms (
         code TEXT PRIMARY KEY,
         created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL
+        updated_at INTEGER NOT NULL,
+        owner_user_id TEXT
       );
 
       CREATE TABLE IF NOT EXISTS registry_config (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY,
+        username TEXT NOT NULL UNIQUE,
+        display_name TEXT NOT NULL,
+        password_hash TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        token_version INTEGER NOT NULL DEFAULT 1,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        last_login_at INTEGER
+      );
     `);
+
+    this.ensureColumn('room_meta', 'owner_user_id', 'TEXT');
+    this.ensureColumn('registry_rooms', 'owner_user_id', 'TEXT');
   }
 
   private async destroyRoomStorage(
@@ -671,14 +900,24 @@ export class ClassroomRoom extends DurableObject<Env> {
 
   async getDashboardItem(options: {
     teacherToken?: string | null;
+    ownerUserId?: string | null;
     isAdmin?: boolean;
   }): Promise<DashboardRoomItem | null> {
     const meta = this.getRoomMeta();
     if (!meta) return null;
 
     if (!options.isAdmin) {
-      const ok = await this.verifyTeacherToken(meta, options.teacherToken ?? null);
-      if (!ok) return null;
+      const ownsRoom =
+        Boolean(options.ownerUserId) &&
+        Boolean(meta.owner_user_id) &&
+        meta.owner_user_id === options.ownerUserId;
+      if (!ownsRoom) {
+        const ok = await this.verifyTeacherToken(
+          meta,
+          options.teacherToken ?? null
+        );
+        if (!ok) return null;
+      }
     }
 
     const participants = this.listParticipants();
@@ -707,6 +946,7 @@ export class ClassroomRoom extends DurableObject<Env> {
       code: meta.code,
       title: meta.title,
       teacherName: meta.teacher_name,
+      ownerUserId: meta.owner_user_id ?? null,
       collaborationMode: controls.collaborationMode,
       teacherOnline,
       onlineStudents,
@@ -729,6 +969,37 @@ export class ClassroomRoom extends DurableObject<Env> {
         updatedAt: s.updatedAt,
       })),
     };
+  }
+
+  async issueOwnerTeacherToken(
+    ownerUserId: string
+  ): Promise<{ teacherToken: string; teacherName: string } | null> {
+    this.ensureSchema();
+    const meta = this.getRoomMeta();
+    if (!meta || !meta.owner_user_id || meta.owner_user_id !== ownerUserId) {
+      return null;
+    }
+    const token = generateSecureToken();
+    const tokenHash = await sha256Hex(token);
+    this.sql.exec(
+      'INSERT OR REPLACE INTO teacher_sessions (token_hash, created_at) VALUES (?, ?)',
+      tokenHash,
+      Date.now()
+    );
+    return { teacherToken: token, teacherName: meta.teacher_name };
+  }
+
+  async deleteRoomByOwner(ownerUserId: string): Promise<boolean> {
+    this.ensureSchema();
+    const meta = this.getRoomMeta();
+    if (!meta || !meta.owner_user_id || meta.owner_user_id !== ownerUserId) {
+      return false;
+    }
+    await this.destroyRoomStorage('Room closed by teacher', {
+      type: 'room_closed',
+      reason: 'Giáo viên đã đóng và xóa lớp học.',
+    });
+    return true;
   }
 
   async forceCloseByAdmin(): Promise<boolean> {
@@ -757,17 +1028,684 @@ export class ClassroomRoom extends DurableObject<Env> {
 
   // --- Registry singleton RPC methods (only called on REGISTRY_DO_NAME) ---
 
-  async registryRegisterRoom(code: string, createdAt: number): Promise<void> {
+  async registryRegisterRoom(
+    code: string,
+    createdAt: number,
+    ownerUserId?: string | null
+  ): Promise<void> {
     this.ensureSchema();
     const clean = normalizeCode(code);
     if (!clean) return;
+    const existing = this.sql
+      .exec<{ owner_user_id: string | null }>(
+        'SELECT owner_user_id FROM registry_rooms WHERE code = ? LIMIT 1',
+        clean
+      )
+      .toArray()[0];
+    const resolvedOwnerId =
+      ownerUserId !== undefined
+        ? ownerUserId
+        : (existing?.owner_user_id ?? null);
     this.sql.exec(
-      `INSERT OR REPLACE INTO registry_rooms (code, created_at, updated_at)
-       VALUES (?, ?, ?)`,
+      `INSERT OR REPLACE INTO registry_rooms (code, created_at, updated_at, owner_user_id)
+       VALUES (?, ?, ?, ?)`,
       clean,
       createdAt,
-      Date.now()
+      Date.now(),
+      resolvedOwnerId
     );
+  }
+
+  async registryListRoomsByOwner(ownerUserId: string): Promise<string[]> {
+    this.ensureSchema();
+    return this.sql
+      .exec<{ code: string }>(
+        'SELECT code FROM registry_rooms WHERE owner_user_id = ? ORDER BY created_at DESC LIMIT 100',
+        ownerUserId
+      )
+      .toArray()
+      .map((r) => r.code);
+  }
+
+  private getOrCreateAuthSecret(envAuthSecret?: string): string {
+    if (envAuthSecret && envAuthSecret.trim().length >= 16) {
+      return envAuthSecret.trim();
+    }
+    const existing = this.getRegistryConfigValue('auth_hmac_secret');
+    if (existing && existing.length >= 32) {
+      return existing;
+    }
+    const secret = generateSecureToken() + generateSecureToken();
+    this.sql.exec(
+      `INSERT OR REPLACE INTO registry_config (key, value) VALUES ('auth_hmac_secret', ?)`,
+      secret
+    );
+    return secret;
+  }
+
+  private mapUserRow(row: {
+    id: string;
+    username: string;
+    display_name: string;
+    status: string;
+    created_at: number;
+    updated_at: number;
+    last_login_at: number | null;
+  }): TeacherAccount {
+    const status: AccountStatus =
+      row.status === 'active' || row.status === 'disabled'
+        ? row.status
+        : 'pending';
+    return {
+      id: row.id,
+      username: row.username,
+      displayName: row.display_name,
+      status,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      lastLoginAt: row.last_login_at,
+    };
+  }
+
+  async registryRegisterUser(params: {
+    username: string;
+    displayName?: string;
+    password: string;
+    inviteCode?: string;
+    envAuthSecret?: string;
+  }): Promise<
+    | { ok: true; user: TeacherAccount; token: string }
+    | { ok: false; error: string; statusCode?: number }
+  > {
+    this.ensureSchema();
+    const username = (params.username ?? '').trim().toLowerCase();
+    if (!USERNAME_REGEX.test(username)) {
+      return {
+        ok: false,
+        statusCode: 400,
+        error:
+          'Tên đăng nhập dài 3–32 ký tự, chỉ gồm chữ thường, số, dấu chấm (.), gạch dưới (_) hoặc gạch ngang (-).',
+      };
+    }
+    const password = params.password ?? '';
+    if (password.length < 6 || password.length > 128) {
+      return {
+        ok: false,
+        statusCode: 400,
+        error: 'Mật khẩu phải từ 6 đến 128 ký tự.',
+      };
+    }
+
+    const existing = this.sql
+      .exec<{ id: string }>(
+        'SELECT id FROM users WHERE username = ? LIMIT 1',
+        username
+      )
+      .toArray()[0];
+    if (existing) {
+      return {
+        ok: false,
+        statusCode: 409,
+        error: 'Tên đăng nhập này đã có người sử dụng. Vui lòng chọn tên khác.',
+      };
+    }
+
+    const displayName =
+      (params.displayName ?? '').trim().slice(0, 60) || username;
+    const configuredInvite = (
+      this.getRegistryConfigValue('teacher_invite_code') ?? ''
+    ).trim();
+    const submittedInvite = (params.inviteCode ?? '').trim();
+
+    let status: AccountStatus = 'pending';
+    if (submittedInvite) {
+      if (!configuredInvite) {
+        return {
+          ok: false,
+          statusCode: 400,
+          error:
+            'Hệ thống hiện chưa thiết lập Mã mời. Bạn có thể bỏ trống Mã mời để đăng ký chờ Admin duyệt.',
+        };
+      }
+      if (!constantTimeEqual(submittedInvite, configuredInvite)) {
+        return {
+          ok: false,
+          statusCode: 400,
+          error: 'Mã mời không chính xác.',
+        };
+      }
+      status = 'active';
+    }
+
+    const now = Date.now();
+    const id = crypto.randomUUID();
+    const passwordHash = await hashPasswordPBKDF2(password);
+    this.sql.exec(
+      `INSERT INTO users (
+        id, username, display_name, password_hash, status,
+        token_version, created_at, updated_at, last_login_at
+      ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+      id,
+      username,
+      displayName,
+      passwordHash,
+      status,
+      now,
+      now,
+      now
+    );
+
+    const secret = this.getOrCreateAuthSecret(params.envAuthSecret);
+    const token = await signAuthToken(
+      {
+        sub: id,
+        un: username,
+        tv: 1,
+        iat: now,
+        exp: now + USER_SESSION_TTL_MS,
+      },
+      secret
+    );
+
+    const user: TeacherAccount = {
+      id,
+      username,
+      displayName,
+      status,
+      createdAt: now,
+      updatedAt: now,
+      lastLoginAt: now,
+    };
+
+    return { ok: true, user, token };
+  }
+
+  async registryLoginUser(params: {
+    username: string;
+    password: string;
+    envAuthSecret?: string;
+  }): Promise<
+    | { ok: true; user: TeacherAccount; token: string }
+    | { ok: false; error: string; statusCode?: number }
+  > {
+    this.ensureSchema();
+    const username = (params.username ?? '').trim().toLowerCase();
+    const password = params.password ?? '';
+    if (!username || !password) {
+      return {
+        ok: false,
+        statusCode: 400,
+        error: 'Vui lòng nhập đầy đủ tên đăng nhập và mật khẩu.',
+      };
+    }
+
+    const row = this.sql
+      .exec<{
+        id: string;
+        username: string;
+        display_name: string;
+        password_hash: string;
+        status: string;
+        token_version: number;
+        created_at: number;
+        updated_at: number;
+        last_login_at: number | null;
+      }>(
+        `SELECT id, username, display_name, password_hash, status,
+                token_version, created_at, updated_at, last_login_at
+         FROM users WHERE username = ? LIMIT 1`,
+        username
+      )
+      .toArray()[0];
+
+    if (!row || !(await verifyPasswordPBKDF2(password, row.password_hash))) {
+      return {
+        ok: false,
+        statusCode: 401,
+        error: 'Tên đăng nhập hoặc mật khẩu không chính xác.',
+      };
+    }
+
+    const now = Date.now();
+    this.sql.exec(
+      'UPDATE users SET last_login_at = ? WHERE id = ?',
+      now,
+      row.id
+    );
+
+    const secret = this.getOrCreateAuthSecret(params.envAuthSecret);
+    const token = await signAuthToken(
+      {
+        sub: row.id,
+        un: row.username,
+        tv: row.token_version,
+        iat: now,
+        exp: now + USER_SESSION_TTL_MS,
+      },
+      secret
+    );
+
+    const user = this.mapUserRow({ ...row, last_login_at: now });
+    return { ok: true, user, token };
+  }
+
+  async registryVerifyUserToken(
+    token: string | null,
+    envAuthSecret?: string
+  ): Promise<TeacherAccount | null> {
+    this.ensureSchema();
+    if (!token || !token.trim()) return null;
+    const secret = this.getOrCreateAuthSecret(envAuthSecret);
+    const payload = await verifyAuthToken(token, secret);
+    if (!payload) return null;
+
+    const row = this.sql
+      .exec<{
+        id: string;
+        username: string;
+        display_name: string;
+        status: string;
+        token_version: number;
+        created_at: number;
+        updated_at: number;
+        last_login_at: number | null;
+      }>(
+        `SELECT id, username, display_name, status, token_version,
+                created_at, updated_at, last_login_at
+         FROM users WHERE id = ? LIMIT 1`,
+        payload.sub
+      )
+      .toArray()[0];
+
+    if (!row || row.token_version !== payload.tv) {
+      return null;
+    }
+    return this.mapUserRow(row);
+  }
+
+  async registryRedeemInviteCode(params: {
+    userId: string;
+    inviteCode: string;
+  }): Promise<
+    | { ok: true; user: TeacherAccount }
+    | { ok: false; error: string; statusCode?: number }
+  > {
+    this.ensureSchema();
+    const configuredInvite = (
+      this.getRegistryConfigValue('teacher_invite_code') ?? ''
+    ).trim();
+    const submittedInvite = (params.inviteCode ?? '').trim();
+
+    if (!configuredInvite) {
+      return {
+        ok: false,
+        statusCode: 400,
+        error: 'Hiện chưa có Mã mời kích hoạt nhanh. Vui lòng nhờ Admin duyệt trực tiếp.',
+      };
+    }
+    if (!submittedInvite || !constantTimeEqual(submittedInvite, configuredInvite)) {
+      return {
+        ok: false,
+        statusCode: 400,
+        error: 'Mã mời không chính xác.',
+      };
+    }
+
+    const row = this.sql
+      .exec<{
+        id: string;
+        username: string;
+        display_name: string;
+        status: string;
+        created_at: number;
+        updated_at: number;
+        last_login_at: number | null;
+      }>(
+        `SELECT id, username, display_name, status, created_at, updated_at, last_login_at
+         FROM users WHERE id = ? LIMIT 1`,
+        params.userId
+      )
+      .toArray()[0];
+
+    if (!row) {
+      return { ok: false, statusCode: 404, error: 'Không tìm thấy tài khoản.' };
+    }
+    if (row.status === 'disabled') {
+      return {
+        ok: false,
+        statusCode: 403,
+        error: 'Tài khoản này đang bị khóa bởi Admin.',
+      };
+    }
+
+    const now = Date.now();
+    this.sql.exec(
+      "UPDATE users SET status = 'active', updated_at = ? WHERE id = ?",
+      now,
+      row.id
+    );
+    return {
+      ok: true,
+      user: this.mapUserRow({ ...row, status: 'active', updated_at: now }),
+    };
+  }
+
+  async registryUpdateOwnProfile(params: {
+    userId: string;
+    displayName?: string;
+    currentPassword?: string;
+    newPassword?: string;
+    envAuthSecret?: string;
+  }): Promise<
+    | { ok: true; user: TeacherAccount; token?: string }
+    | { ok: false; error: string; statusCode?: number }
+  > {
+    this.ensureSchema();
+    const row = this.sql
+      .exec<{
+        id: string;
+        username: string;
+        display_name: string;
+        password_hash: string;
+        status: string;
+        token_version: number;
+        created_at: number;
+        updated_at: number;
+        last_login_at: number | null;
+      }>(
+        `SELECT id, username, display_name, password_hash, status,
+                token_version, created_at, updated_at, last_login_at
+         FROM users WHERE id = ? LIMIT 1`,
+        params.userId
+      )
+      .toArray()[0];
+
+    if (!row) {
+      return { ok: false, statusCode: 404, error: 'Không tìm thấy tài khoản.' };
+    }
+
+    const nextDisplayName =
+      typeof params.displayName === 'string' && params.displayName.trim()
+        ? params.displayName.trim().slice(0, 60)
+        : row.display_name;
+
+    let nextHash = row.password_hash;
+    let nextTokenVersion = row.token_version;
+    let issuedToken: string | undefined;
+    const now = Date.now();
+
+    if (typeof params.newPassword === 'string' && params.newPassword.length > 0) {
+      if (!params.currentPassword) {
+        return {
+          ok: false,
+          statusCode: 400,
+          error: 'Vui lòng nhập mật khẩu hiện tại để đổi mật khẩu.',
+        };
+      }
+      const valid = await verifyPasswordPBKDF2(
+        params.currentPassword,
+        row.password_hash
+      );
+      if (!valid) {
+        return {
+          ok: false,
+          statusCode: 401,
+          error: 'Mật khẩu hiện tại không chính xác.',
+        };
+      }
+      if (params.newPassword.length < 6 || params.newPassword.length > 128) {
+        return {
+          ok: false,
+          statusCode: 400,
+          error: 'Mật khẩu mới phải từ 6 đến 128 ký tự.',
+        };
+      }
+      nextHash = await hashPasswordPBKDF2(params.newPassword);
+      nextTokenVersion += 1;
+      const secret = this.getOrCreateAuthSecret(params.envAuthSecret);
+      issuedToken = await signAuthToken(
+        {
+          sub: row.id,
+          un: row.username,
+          tv: nextTokenVersion,
+          iat: now,
+          exp: now + USER_SESSION_TTL_MS,
+        },
+        secret
+      );
+    }
+
+    this.sql.exec(
+      `UPDATE users SET display_name = ?, password_hash = ?, token_version = ?, updated_at = ?
+       WHERE id = ?`,
+      nextDisplayName,
+      nextHash,
+      nextTokenVersion,
+      now,
+      row.id
+    );
+
+    const updatedUser = this.mapUserRow({
+      ...row,
+      display_name: nextDisplayName,
+      updated_at: now,
+    });
+    return { ok: true, user: updatedUser, token: issuedToken };
+  }
+
+  async registryAdminListUsersAndInvite(): Promise<{
+    users: TeacherAccount[];
+    inviteCode: string | null;
+  }> {
+    this.ensureSchema();
+    const rows = this.sql
+      .exec<{
+        id: string;
+        username: string;
+        display_name: string;
+        status: string;
+        created_at: number;
+        updated_at: number;
+        last_login_at: number | null;
+      }>(
+        `SELECT id, username, display_name, status, created_at, updated_at, last_login_at
+         FROM users
+         ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'active' THEN 1 ELSE 2 END, created_at DESC`
+      )
+      .toArray();
+    const inviteRaw = this.getRegistryConfigValue('teacher_invite_code');
+    return {
+      users: rows.map((r) => this.mapUserRow(r)),
+      inviteCode: inviteRaw && inviteRaw.trim() ? inviteRaw.trim() : null,
+    };
+  }
+
+  async registryAdminCreateUser(params: {
+    username: string;
+    displayName?: string;
+    password: string;
+    status?: AccountStatus;
+  }): Promise<
+    { ok: true; user: TeacherAccount } | { ok: false; error: string; statusCode?: number }
+  > {
+    this.ensureSchema();
+    const username = (params.username ?? '').trim().toLowerCase();
+    if (!USERNAME_REGEX.test(username)) {
+      return {
+        ok: false,
+        statusCode: 400,
+        error:
+          'Tên đăng nhập dài 3–32 ký tự, chỉ gồm chữ thường, số, dấu chấm (.), gạch dưới (_) hoặc gạch ngang (-).',
+      };
+    }
+    const password = params.password ?? '';
+    if (password.length < 6 || password.length > 128) {
+      return {
+        ok: false,
+        statusCode: 400,
+        error: 'Mật khẩu phải từ 6 đến 128 ký tự.',
+      };
+    }
+    const existing = this.sql
+      .exec<{ id: string }>(
+        'SELECT id FROM users WHERE username = ? LIMIT 1',
+        username
+      )
+      .toArray()[0];
+    if (existing) {
+      return {
+        ok: false,
+        statusCode: 409,
+        error: 'Tên đăng nhập này đã tồn tại.',
+      };
+    }
+
+    const displayName =
+      (params.displayName ?? '').trim().slice(0, 60) || username;
+    const status: AccountStatus =
+      params.status === 'pending' || params.status === 'disabled'
+        ? params.status
+        : 'active';
+    const now = Date.now();
+    const id = crypto.randomUUID();
+    const passwordHash = await hashPasswordPBKDF2(password);
+    this.sql.exec(
+      `INSERT INTO users (
+        id, username, display_name, password_hash, status,
+        token_version, created_at, updated_at, last_login_at
+      ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, NULL)`,
+      id,
+      username,
+      displayName,
+      passwordHash,
+      status,
+      now,
+      now
+    );
+
+    return {
+      ok: true,
+      user: {
+        id,
+        username,
+        displayName,
+        status,
+        createdAt: now,
+        updatedAt: now,
+        lastLoginAt: null,
+      },
+    };
+  }
+
+  async registryAdminUpdateUser(params: {
+    userId: string;
+    status?: AccountStatus;
+    displayName?: string;
+    newPassword?: string;
+  }): Promise<
+    { ok: true; user: TeacherAccount } | { ok: false; error: string; statusCode?: number }
+  > {
+    this.ensureSchema();
+    const row = this.sql
+      .exec<{
+        id: string;
+        username: string;
+        display_name: string;
+        password_hash: string;
+        status: string;
+        token_version: number;
+        created_at: number;
+        updated_at: number;
+        last_login_at: number | null;
+      }>(
+        `SELECT id, username, display_name, password_hash, status,
+                token_version, created_at, updated_at, last_login_at
+         FROM users WHERE id = ? LIMIT 1`,
+        params.userId
+      )
+      .toArray()[0];
+
+    if (!row) {
+      return { ok: false, statusCode: 404, error: 'Không tìm thấy tài khoản.' };
+    }
+
+    const nextStatus: AccountStatus =
+      params.status === 'active' ||
+      params.status === 'pending' ||
+      params.status === 'disabled'
+        ? params.status
+        : (row.status as AccountStatus);
+    const nextDisplayName =
+      typeof params.displayName === 'string' && params.displayName.trim()
+        ? params.displayName.trim().slice(0, 60)
+        : row.display_name;
+
+    let nextHash = row.password_hash;
+    let nextTokenVersion = row.token_version;
+    if (typeof params.newPassword === 'string' && params.newPassword.length > 0) {
+      if (params.newPassword.length < 6 || params.newPassword.length > 128) {
+        return {
+          ok: false,
+          statusCode: 400,
+          error: 'Mật khẩu mới phải từ 6 đến 128 ký tự.',
+        };
+      }
+      nextHash = await hashPasswordPBKDF2(params.newPassword);
+      nextTokenVersion += 1;
+    }
+    if (nextStatus === 'disabled' && row.status !== 'disabled') {
+      nextTokenVersion += 1;
+    }
+
+    const now = Date.now();
+    this.sql.exec(
+      `UPDATE users SET status = ?, display_name = ?, password_hash = ?, token_version = ?, updated_at = ?
+       WHERE id = ?`,
+      nextStatus,
+      nextDisplayName,
+      nextHash,
+      nextTokenVersion,
+      now,
+      row.id
+    );
+
+    return {
+      ok: true,
+      user: this.mapUserRow({
+        ...row,
+        status: nextStatus,
+        display_name: nextDisplayName,
+        updated_at: now,
+      }),
+    };
+  }
+
+  async registryAdminDeleteUser(userId: string): Promise<boolean> {
+    this.ensureSchema();
+    const existing = this.sql
+      .exec<{ id: string }>('SELECT id FROM users WHERE id = ? LIMIT 1', userId)
+      .toArray()[0];
+    if (!existing) return false;
+    this.sql.exec('DELETE FROM users WHERE id = ?', userId);
+    return true;
+  }
+
+  async registryAdminSetInviteCode(
+    inviteCode: string | null
+  ): Promise<{ inviteCode: string | null }> {
+    this.ensureSchema();
+    const clean = (inviteCode ?? '').trim().slice(0, 40);
+    if (!clean) {
+      this.sql.exec(
+        "DELETE FROM registry_config WHERE key = 'teacher_invite_code'"
+      );
+      return { inviteCode: null };
+    }
+    this.sql.exec(
+      `INSERT OR REPLACE INTO registry_config (key, value) VALUES ('teacher_invite_code', ?)`,
+      clean
+    );
+    return { inviteCode: clean };
   }
 
   async registryUnregisterRoom(code: string): Promise<void> {
@@ -880,6 +1818,7 @@ export class ClassroomRoom extends DurableObject<Env> {
     title: string;
     teacherName: string;
     teacherToken: string;
+    ownerUserId?: string | null;
     collaborationMode?: CollaborationMode;
   }) {
     this.ensureSchema();
@@ -892,13 +1831,14 @@ export class ClassroomRoom extends DurableObject<Env> {
 
     this.sql.exec(
       `INSERT OR REPLACE INTO room_meta (
-        id, code, title, teacher_name, teacher_token_hash,
+        id, code, title, teacher_name, teacher_token_hash, owner_user_id,
         assets_version, controls_json, audio_playback_json, created_at
-      ) VALUES (1, ?, ?, ?, ?, 1, ?, ?, ?)`,
+      ) VALUES (1, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
       params.code,
       params.title,
       params.teacherName,
       tokenHash,
+      params.ownerUserId ?? null,
       JSON.stringify(controls),
       JSON.stringify(DEFAULT_AUDIO_PLAYBACK),
       now
@@ -1976,41 +2916,185 @@ export default {
       return jsonResponse({ ok: true, service: 'klaswell-live' });
     }
 
-    // Teacher's local rooms dashboard lookup ("Lớp của tôi")
+    // Teacher Account Auth Routes
+    if (request.method === 'POST' && url.pathname === '/api/auth/register') {
+      const body = (await request.json().catch(() => ({}))) as {
+        username?: string;
+        displayName?: string;
+        password?: string;
+        inviteCode?: string;
+      };
+      const registry = env.CLASSROOM_ROOM.getByName(REGISTRY_DO_NAME);
+      const res = await registry.registryRegisterUser({
+        username: body.username ?? '',
+        displayName: body.displayName,
+        password: body.password ?? '',
+        inviteCode: body.inviteCode,
+        envAuthSecret: workerEnv.AUTH_SECRET,
+      });
+      if (!res.ok) {
+        return errorResponse(res.error, res.statusCode ?? 400);
+      }
+      return jsonResponse({ user: res.user, token: res.token }, 201);
+    }
+
+    if (request.method === 'POST' && url.pathname === '/api/auth/login') {
+      const body = (await request.json().catch(() => ({}))) as {
+        username?: string;
+        password?: string;
+      };
+      const registry = env.CLASSROOM_ROOM.getByName(REGISTRY_DO_NAME);
+      const res = await registry.registryLoginUser({
+        username: body.username ?? '',
+        password: body.password ?? '',
+        envAuthSecret: workerEnv.AUTH_SECRET,
+      });
+      if (!res.ok) {
+        return errorResponse(res.error, res.statusCode ?? 401);
+      }
+      return jsonResponse({ user: res.user, token: res.token });
+    }
+
+    if (request.method === 'GET' && url.pathname === '/api/auth/me') {
+      const token = extractBearerToken(request);
+      if (!token) {
+        return errorResponse('Chưa đăng nhập tài khoản giáo viên.', 401);
+      }
+      const registry = env.CLASSROOM_ROOM.getByName(REGISTRY_DO_NAME);
+      const user = await registry.registryVerifyUserToken(
+        token,
+        workerEnv.AUTH_SECRET
+      );
+      if (!user) {
+        return errorResponse('Phiên đăng nhập đã hết hạn hoặc không hợp lệ.', 401);
+      }
+      return jsonResponse({ user });
+    }
+
+    if (request.method === 'POST' && url.pathname === '/api/auth/activate') {
+      const token = extractBearerToken(request);
+      if (!token) {
+        return errorResponse('Vui lòng đăng nhập tài khoản trước.', 401);
+      }
+      const registry = env.CLASSROOM_ROOM.getByName(REGISTRY_DO_NAME);
+      const user = await registry.registryVerifyUserToken(
+        token,
+        workerEnv.AUTH_SECRET
+      );
+      if (!user) {
+        return errorResponse('Phiên đăng nhập đã hết hạn.', 401);
+      }
+      const body = (await request.json().catch(() => ({}))) as {
+        inviteCode?: string;
+      };
+      const res = await registry.registryRedeemInviteCode({
+        userId: user.id,
+        inviteCode: body.inviteCode ?? '',
+      });
+      if (!res.ok) {
+        return errorResponse(res.error, res.statusCode ?? 400);
+      }
+      return jsonResponse({ user: res.user });
+    }
+
+    if (request.method === 'POST' && url.pathname === '/api/auth/profile') {
+      const token = extractBearerToken(request);
+      if (!token) {
+        return errorResponse('Vui lòng đăng nhập tài khoản trước.', 401);
+      }
+      const registry = env.CLASSROOM_ROOM.getByName(REGISTRY_DO_NAME);
+      const user = await registry.registryVerifyUserToken(
+        token,
+        workerEnv.AUTH_SECRET
+      );
+      if (!user) {
+        return errorResponse('Phiên đăng nhập đã hết hạn.', 401);
+      }
+      const body = (await request.json().catch(() => ({}))) as {
+        displayName?: string;
+        currentPassword?: string;
+        newPassword?: string;
+      };
+      const res = await registry.registryUpdateOwnProfile({
+        userId: user.id,
+        displayName: body.displayName,
+        currentPassword: body.currentPassword,
+        newPassword: body.newPassword,
+        envAuthSecret: workerEnv.AUTH_SECRET,
+      });
+      if (!res.ok) {
+        return errorResponse(res.error, res.statusCode ?? 400);
+      }
+      return jsonResponse({
+        user: res.user,
+        ...(res.token ? { token: res.token } : {}),
+      });
+    }
+
+    // Teacher's rooms dashboard lookup ("Lớp của tôi": owned via signed-in account + local tokens)
     if (request.method === 'POST' && url.pathname === '/api/dashboard/my-rooms') {
       const body = (await request.json().catch(() => ({}))) as {
         rooms?: Array<{ code?: string; teacherToken?: string }>;
       };
-      const rawEntries = Array.isArray(body.rooms) ? body.rooms.slice(0, 60) : [];
-      const seen = new Set<string>();
-      const validEntries: Array<{ code: string; teacherToken: string }> = [];
+      const registry = env.CLASSROOM_ROOM.getByName(REGISTRY_DO_NAME);
 
+      const bearerToken = extractBearerToken(request);
+      const authUser = bearerToken
+        ? await registry.registryVerifyUserToken(
+            bearerToken,
+            workerEnv.AUTH_SECRET
+          )
+        : null;
+
+      const rawEntries = Array.isArray(body.rooms) ? body.rooms.slice(0, 60) : [];
+      const tokenByCode = new Map<string, string>();
       for (const entry of rawEntries) {
         const code = normalizeCode(entry?.code ?? '');
         const teacherToken = (entry?.teacherToken ?? '').trim();
-        if (code.length < 4 || code.length > 12 || !teacherToken || seen.has(code)) {
+        if (code.length < 4 || code.length > 12 || !teacherToken || tokenByCode.has(code)) {
           continue;
         }
-        seen.add(code);
-        validEntries.push({ code, teacherToken });
+        tokenByCode.set(code, teacherToken);
       }
 
-      const checked = await mapWithConcurrency(validEntries, 10, async (entry) => {
-        const stub = env.CLASSROOM_ROOM.getByName(entry.code);
+      const ownerCodes =
+        authUser && authUser.status === 'active'
+          ? await registry.registryListRoomsByOwner(authUser.id)
+          : [];
+
+      const allCodes = Array.from(
+        new Set<string>([...ownerCodes, ...tokenByCode.keys()])
+      ).slice(0, 80);
+
+      const checked = await mapWithConcurrency(allCodes, 10, async (code) => {
+        const stub = env.CLASSROOM_ROOM.getByName(code);
         const item = await stub.getDashboardItem({
-          teacherToken: entry.teacherToken,
+          teacherToken: tokenByCode.get(code) ?? null,
+          ownerUserId: authUser?.id ?? null,
         });
-        return { code: entry.code, item };
+        return { code, item };
       });
 
       const rooms: DashboardRoomItem[] = [];
       const expiredCodes: string[] = [];
+      const staleOwnedCodes: string[] = [];
       for (const res of checked) {
         if (res.item) {
           rooms.push(res.item);
         } else {
-          expiredCodes.push(res.code);
+          if (tokenByCode.has(res.code)) {
+            expiredCodes.push(res.code);
+          }
+          if (ownerCodes.includes(res.code)) {
+            staleOwnedCodes.push(res.code);
+          }
         }
+      }
+
+      if (staleOwnedCodes.length > 0) {
+        await Promise.allSettled(
+          staleOwnedCodes.map((code) => registry.registryUnregisterRoom(code))
+        );
       }
 
       rooms.sort((a, b) => {
@@ -2021,9 +3105,10 @@ export default {
       });
 
       if (rooms.length > 0) {
-        const registry = env.CLASSROOM_ROOM.getByName(REGISTRY_DO_NAME);
         await Promise.allSettled(
-          rooms.map((r) => registry.registryRegisterRoom(r.code, r.createdAt))
+          rooms.map((r) =>
+            registry.registryRegisterRoom(r.code, r.createdAt, r.ownerUserId)
+          )
         );
       }
 
@@ -2205,7 +3290,140 @@ export default {
       }
     }
 
+    // Admin Teacher Account & Invite Code Management Routes
+    if (request.method === 'GET' && url.pathname === '/api/admin/users') {
+      const adminPassword = request.headers.get('X-Admin-Password');
+      const registry = env.CLASSROOM_ROOM.getByName(REGISTRY_DO_NAME);
+      const valid = await registry.registryVerifyAdminPassword(
+        adminPassword,
+        workerEnv.ADMIN_PASSWORD
+      );
+      if (!valid) {
+        return errorResponse('Mật khẩu Admin không hợp lệ.', 401);
+      }
+      const data = await registry.registryAdminListUsersAndInvite();
+      return jsonResponse(data);
+    }
+
+    if (request.method === 'POST' && url.pathname === '/api/admin/users') {
+      const adminPassword = request.headers.get('X-Admin-Password');
+      const registry = env.CLASSROOM_ROOM.getByName(REGISTRY_DO_NAME);
+      const valid = await registry.registryVerifyAdminPassword(
+        adminPassword,
+        workerEnv.ADMIN_PASSWORD
+      );
+      if (!valid) {
+        return errorResponse('Mật khẩu Admin không hợp lệ.', 401);
+      }
+      const body = (await request.json().catch(() => ({}))) as {
+        username?: string;
+        displayName?: string;
+        password?: string;
+        status?: AccountStatus;
+      };
+      const res = await registry.registryAdminCreateUser({
+        username: body.username ?? '',
+        displayName: body.displayName,
+        password: body.password ?? '',
+        status: body.status ?? 'active',
+      });
+      if (!res.ok) {
+        return errorResponse(res.error, res.statusCode ?? 400);
+      }
+      return jsonResponse({ user: res.user }, 201);
+    }
+
+    const adminUserMatch = url.pathname.match(/^\/api\/admin\/users\/([^/]+)$/);
+    if (adminUserMatch) {
+      const adminPassword = request.headers.get('X-Admin-Password');
+      const registry = env.CLASSROOM_ROOM.getByName(REGISTRY_DO_NAME);
+      const valid = await registry.registryVerifyAdminPassword(
+        adminPassword,
+        workerEnv.ADMIN_PASSWORD
+      );
+      if (!valid) {
+        return errorResponse('Mật khẩu Admin không hợp lệ.', 401);
+      }
+      const userId = decodeURIComponent(adminUserMatch[1]);
+
+      if (request.method === 'PATCH') {
+        const body = (await request.json().catch(() => ({}))) as {
+          status?: AccountStatus;
+          displayName?: string;
+          newPassword?: string;
+        };
+        const res = await registry.registryAdminUpdateUser({
+          userId,
+          status: body.status,
+          displayName: body.displayName,
+          newPassword: body.newPassword,
+        });
+        if (!res.ok) {
+          return errorResponse(res.error, res.statusCode ?? 400);
+        }
+        return jsonResponse({ user: res.user });
+      }
+
+      if (request.method === 'DELETE') {
+        const deleted = await registry.registryAdminDeleteUser(userId);
+        if (!deleted) {
+          return errorResponse('Không tìm thấy tài khoản.', 404);
+        }
+        return jsonResponse({ ok: true, deletedId: userId });
+      }
+    }
+
+    if (request.method === 'POST' && url.pathname === '/api/admin/invite-code') {
+      const adminPassword = request.headers.get('X-Admin-Password');
+      const registry = env.CLASSROOM_ROOM.getByName(REGISTRY_DO_NAME);
+      const valid = await registry.registryVerifyAdminPassword(
+        adminPassword,
+        workerEnv.ADMIN_PASSWORD
+      );
+      if (!valid) {
+        return errorResponse('Mật khẩu Admin không hợp lệ.', 401);
+      }
+      const body = (await request.json().catch(() => ({}))) as {
+        inviteCode?: string | null;
+      };
+      const res = await registry.registryAdminSetInviteCode(
+        body.inviteCode ?? null
+      );
+      return jsonResponse({ ok: true, inviteCode: res.inviteCode });
+    }
+
     if (request.method === 'POST' && url.pathname === '/api/rooms') {
+      const token = extractBearerToken(request);
+      if (!token) {
+        return errorResponse(
+          'Vui lòng đăng nhập tài khoản Giáo viên để tạo phòng học Live.',
+          401
+        );
+      }
+      const registry = env.CLASSROOM_ROOM.getByName(REGISTRY_DO_NAME);
+      const authUser = await registry.registryVerifyUserToken(
+        token,
+        workerEnv.AUTH_SECRET
+      );
+      if (!authUser) {
+        return errorResponse(
+          'Phiên đăng nhập Giáo viên đã hết hạn. Vui lòng đăng nhập lại.',
+          401
+        );
+      }
+      if (authUser.status === 'pending') {
+        return errorResponse(
+          'Tài khoản của bạn đang chờ Admin duyệt (hoặc nhập Mã mời) để mở quyền tạo lớp Live.',
+          403
+        );
+      }
+      if (authUser.status === 'disabled') {
+        return errorResponse(
+          'Tài khoản của bạn hiện đang bị Admin tạm khóa quyền tạo lớp Live.',
+          403
+        );
+      }
+
       const body = (await request.json().catch(() => ({}))) as {
         title?: string;
         teacherName?: string;
@@ -2213,7 +3431,9 @@ export default {
       };
       const title = (body.title ?? '').trim().slice(0, 100) || 'Phòng học Klaswell';
       const teacherName =
-        (body.teacherName ?? '').trim().slice(0, 60) || 'Giáo viên';
+        (body.teacherName ?? '').trim().slice(0, 60) ||
+        authUser.displayName ||
+        authUser.username;
       const collaborationMode: CollaborationMode =
         body.collaborationMode === 'shared' ? 'shared' : 'individual';
 
@@ -2239,17 +3459,57 @@ export default {
         title,
         teacherName,
         teacherToken,
+        ownerUserId: authUser.id,
         collaborationMode,
       });
 
       try {
-        const registry = env.CLASSROOM_ROOM.getByName(REGISTRY_DO_NAME);
-        await registry.registryRegisterRoom(code, room.createdAt);
+        await registry.registryRegisterRoom(code, room.createdAt, authUser.id);
       } catch {
         // Ignore registry indexing failure
       }
 
       return jsonResponse({ code, teacherToken, room }, 201);
+    }
+
+    const ownerAccessMatch = url.pathname.match(
+      /^\/api\/rooms\/([A-Za-z0-9]+)\/owner-access$/
+    );
+    if (request.method === 'POST' && ownerAccessMatch) {
+      const token = extractBearerToken(request);
+      if (!token) {
+        return errorResponse('Vui lòng đăng nhập tài khoản Giáo viên.', 401);
+      }
+      const registry = env.CLASSROOM_ROOM.getByName(REGISTRY_DO_NAME);
+      const authUser = await registry.registryVerifyUserToken(
+        token,
+        workerEnv.AUTH_SECRET
+      );
+      if (!authUser || authUser.status !== 'active') {
+        return errorResponse(
+          'Tài khoản không hợp lệ hoặc chưa được duyệt.',
+          403
+        );
+      }
+
+      const code = normalizeCode(ownerAccessMatch[1]);
+      if (code.length < 4 || code.length > 12) {
+        return errorResponse('Mã phòng học không hợp lệ.', 400);
+      }
+      const stub = env.CLASSROOM_ROOM.getByName(code);
+      const issued = await stub.issueOwnerTeacherToken(authUser.id);
+      if (!issued) {
+        return errorResponse(
+          'Phòng học không tồn tại hoặc không thuộc tài khoản của bạn.',
+          403
+        );
+      }
+      return jsonResponse({
+        ok: true,
+        code,
+        teacherToken: issued.teacherToken,
+        teacherName: issued.teacherName,
+      });
     }
 
     const roomMatch = url.pathname.match(/^\/api\/rooms\/([A-Za-z0-9]+)(\/.*)?$/);
@@ -2258,7 +3518,31 @@ export default {
       if (code.length < 4 || code.length > 12) {
         return errorResponse('Mã phòng học không hợp lệ.', 400);
       }
+      const subPath = roomMatch[2] ?? '';
       const stub = env.CLASSROOM_ROOM.getByName(code);
+
+      if (
+        request.method === 'DELETE' &&
+        !subPath &&
+        !request.headers.get('X-Teacher-Token')
+      ) {
+        const token = extractBearerToken(request);
+        if (token) {
+          const registry = env.CLASSROOM_ROOM.getByName(REGISTRY_DO_NAME);
+          const authUser = await registry.registryVerifyUserToken(
+            token,
+            workerEnv.AUTH_SECRET
+          );
+          if (authUser && authUser.status === 'active') {
+            const deleted = await stub.deleteRoomByOwner(authUser.id);
+            if (deleted) {
+              await registry.registryUnregisterRoom(code);
+              return jsonResponse({ ok: true });
+            }
+          }
+        }
+      }
+
       return stub.fetch(request);
     }
 

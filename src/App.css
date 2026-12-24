@@ -6248,3 +6248,398 @@ textarea {
 .remote-cursor-item.is-teacher .remote-cursor-label {
   font-weight: 800;
 }
+
+
+/* --- Teacher Account Auth, Gate & Admin User Management --- */
+.account-nav-btn.is-signed-in {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+
+.account-nav-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.account-nav-dot.is-pending {
+  background: #f59e0b;
+}
+
+.account-nav-dot.is-disabled {
+  background: #ef4444;
+}
+
+.auth-modal-card {
+  max-width: 460px;
+}
+
+.auth-profile-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.auth-account-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #f8fafc;
+  border: 1.5px solid #e2e8f0;
+}
+
+.auth-account-identity {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.auth-account-identity strong {
+  font-size: 0.96rem;
+  color: #0f172a;
+}
+
+.auth-account-identity span {
+  font-size: 0.8rem;
+  color: #64748b;
+  font-weight: 600;
+}
+
+.auth-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.auth-status-badge.is-success {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.auth-status-badge.is-warning {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.auth-status-badge.is-danger {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.auth-status-desc {
+  margin: 0;
+  font-size: 0.83rem;
+  color: #475569;
+  line-height: 1.4;
+}
+
+.auth-pending-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 12px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+}
+
+.auth-invite-redeem-row {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+}
+
+.auth-invite-redeem-row .live-input {
+  flex: 1;
+}
+
+.auth-password-divider {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid #e2e8f0;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #475569;
+}
+
+.auth-profile-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.live-auth-gate-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  padding: 18px 16px;
+  border-radius: 14px;
+  background: #f8fafc;
+  border: 1.5px solid #e2e8f0;
+}
+
+.live-auth-gate-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: #eff6ff;
+  color: #2563eb;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.live-auth-gate-icon.is-warning {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.live-auth-gate-icon.is-danger {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.live-auth-gate-card h3 {
+  margin: 0;
+  font-size: 1rem;
+  color: #0f172a;
+}
+
+.live-auth-gate-card p {
+  margin: 0;
+  font-size: 0.85rem;
+  color: #475569;
+  line-height: 1.45;
+}
+
+.live-auth-gate-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.live-signed-in-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  font-size: 0.82rem;
+  color: #1e3a8a;
+}
+
+.live-signed-in-user {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dashboard-account-sync-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #eff6ff;
+  border: 1.5px solid #bfdbfe;
+}
+
+.dashboard-account-sync-banner strong {
+  display: block;
+  font-size: 0.9rem;
+  color: #1e3a8a;
+}
+
+.dashboard-account-sync-banner span {
+  display: block;
+  font-size: 0.8rem;
+  color: #3b82f6;
+}
+
+.dashboard-admin-subtabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.admin-pending-pill {
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #b45309;
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.admin-users-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.admin-users-card {
+  background: #ffffff;
+  border: 1.5px solid #e2e8f0;
+  border-radius: 16px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.admin-users-card-head h3 {
+  margin: 0 0 2px;
+  font-size: 0.96rem;
+  color: #0f172a;
+}
+
+.admin-users-card-head p {
+  margin: 0;
+  font-size: 0.82rem;
+  color: #64748b;
+}
+
+.admin-invite-form,
+.admin-create-user-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.admin-invite-form .live-input {
+  flex: 1;
+  min-width: 220px;
+}
+
+.admin-create-user-form .live-input {
+  flex: 1;
+  min-width: 150px;
+}
+
+.admin-users-list-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.admin-users-list-header h3 {
+  margin: 0;
+  font-size: 0.96rem;
+  color: #0f172a;
+}
+
+.admin-users-search {
+  max-width: 260px;
+}
+
+.admin-users-empty {
+  margin: 8px 0;
+  font-size: 0.86rem;
+  color: #64748b;
+}
+
+.admin-users-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.admin-user-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1.5px solid #e2e8f0;
+  background: #f8fafc;
+}
+
+.admin-user-row.is-pending {
+  background: #fffbeb;
+  border-color: #fde68a;
+}
+
+.admin-user-row.is-disabled {
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+
+.admin-user-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 200px;
+  flex: 1;
+}
+
+.admin-user-title-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.admin-user-username {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #475569;
+}
+
+.admin-user-meta-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 0.76rem;
+  color: #64748b;
+}
+
+.admin-user-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.admin-reset-pwd-inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+
+.admin-reset-pwd-inline .live-input {
+  max-width: 220px;
+}
