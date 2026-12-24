@@ -6,6 +6,7 @@ import {
   Eraser,
   Hand,
   Highlighter,
+  Lock,
   Paintbrush,
   Pin,
   RotateCcw,
@@ -21,6 +22,7 @@ import {
   TOOL_SCOPE_PRESETS,
   normalizeAllowedTools,
   sanitizeAllowedToolsByStudent,
+  sanitizeDrawingLockedByStudent,
 } from '../utils/toolScopeLogic';
 
 interface ToolScopeModalProps {
@@ -29,9 +31,15 @@ interface ToolScopeModalProps {
   students: ParticipantInfo[];
   allowedTools: ToolType[] | null | undefined;
   allowedToolsByStudent: Record<string, ToolType[]> | undefined;
+  allowHistoryOnRestrictedTools?: boolean;
+  allowClearOnRestrictedTools?: boolean;
+  drawingLockedByStudent?: Record<string, boolean>;
   onSaveToolScope: (patch: {
     allowedTools?: ToolType[] | null;
     allowedToolsByStudent?: Record<string, ToolType[]>;
+    allowHistoryOnRestrictedTools?: boolean;
+    allowClearOnRestrictedTools?: boolean;
+    drawingLockedByStudent?: Record<string, boolean>;
   }) => void;
   onClose: () => void;
 }
@@ -59,6 +67,9 @@ export const ToolScopeModal: React.FC<ToolScopeModalProps> = ({
   students,
   allowedTools,
   allowedToolsByStudent,
+  allowHistoryOnRestrictedTools = false,
+  allowClearOnRestrictedTools = false,
+  drawingLockedByStudent,
   onSaveToolScope,
   onClose,
 }) => {
@@ -67,6 +78,13 @@ export const ToolScopeModal: React.FC<ToolScopeModalProps> = ({
     () => new Set(ALL_WORKSHEET_TOOLS)
   );
   const [inheritsClassDefault, setInheritsClassDefault] = useState<boolean>(false);
+  const [allowHistory, setAllowHistory] = useState<boolean>(
+    allowHistoryOnRestrictedTools
+  );
+  const [allowClear, setAllowClear] = useState<boolean>(
+    allowClearOnRestrictedTools
+  );
+  const [studentLocked, setStudentLocked] = useState<boolean>(false);
 
   const loadSelectionForTarget = (
     nextTarget: string,
@@ -98,18 +116,40 @@ export const ToolScopeModal: React.FC<ToolScopeModalProps> = ({
         ? initialTargetId
         : 'class';
     setTargetId(validTarget);
+    setAllowHistory(Boolean(allowHistoryOnRestrictedTools));
+    setAllowClear(Boolean(allowClearOnRestrictedTools));
+    const cleanLocks = sanitizeDrawingLockedByStudent(drawingLockedByStudent);
+    setStudentLocked(
+      validTarget !== 'class' ? Boolean(cleanLocks[validTarget]) : false
+    );
     loadSelectionForTarget(validTarget, normalizedClass, cleanMap);
-  }, [isOpen, initialTargetId, allowedTools, allowedToolsByStudent, students]);
+  }, [
+    isOpen,
+    initialTargetId,
+    allowedTools,
+    allowedToolsByStudent,
+    allowHistoryOnRestrictedTools,
+    allowClearOnRestrictedTools,
+    drawingLockedByStudent,
+    students,
+  ]);
 
   if (!isOpen) return null;
 
   const cleanMap = sanitizeAllowedToolsByStudent(allowedToolsByStudent);
+  const cleanLockMap = sanitizeDrawingLockedByStudent(drawingLockedByStudent);
   const normalizedClass = normalizeAllowedTools(allowedTools);
   const isAllSelected = selectedSet.size === ALL_WORKSHEET_TOOLS.length;
   const selectedOrdered = ALL_WORKSHEET_TOOLS.filter((t) => selectedSet.has(t));
+  const isViewOnlyMove =
+    selectedOrdered.length > 0 && selectedOrdered.every((t) => t === 'pan');
+  const isRestrictedSelection = !isAllSelected;
 
   const handleChangeTarget = (nextTarget: string) => {
     setTargetId(nextTarget);
+    setStudentLocked(
+      nextTarget !== 'class' ? Boolean(cleanLockMap[nextTarget]) : false
+    );
     loadSelectionForTarget(nextTarget, normalizedClass, cleanMap);
   };
 
@@ -147,9 +187,14 @@ export const ToolScopeModal: React.FC<ToolScopeModalProps> = ({
     e.preventDefault();
     if (selectedOrdered.length === 0) return;
 
+    const effectiveAllowHistory = isViewOnlyMove ? false : allowHistory;
+    const effectiveAllowClear = isViewOnlyMove ? false : allowClear;
+
     if (targetId === 'class') {
       onSaveToolScope({
         allowedTools: isAllSelected ? null : selectedOrdered,
+        allowHistoryOnRestrictedTools: effectiveAllowHistory,
+        allowClearOnRestrictedTools: effectiveAllowClear,
       });
     } else {
       const nextMap = { ...cleanMap };
@@ -158,7 +203,18 @@ export const ToolScopeModal: React.FC<ToolScopeModalProps> = ({
       } else {
         nextMap[targetId] = selectedOrdered;
       }
-      onSaveToolScope({ allowedToolsByStudent: nextMap });
+      const nextLocks = { ...cleanLockMap };
+      if (studentLocked) {
+        nextLocks[targetId] = true;
+      } else {
+        delete nextLocks[targetId];
+      }
+      onSaveToolScope({
+        allowedToolsByStudent: nextMap,
+        drawingLockedByStudent: nextLocks,
+        allowHistoryOnRestrictedTools: effectiveAllowHistory,
+        allowClearOnRestrictedTools: effectiveAllowClear,
+      });
     }
     onClose();
   };
@@ -223,9 +279,11 @@ export const ToolScopeModal: React.FC<ToolScopeModalProps> = ({
             </option>
             {students.map((st) => {
               const custom = cleanMap[st.id];
+              const isLocked = Boolean(cleanLockMap[st.id]);
               return (
                 <option key={st.id} value={st.id}>
                   HS: {st.name}
+                  {isLocked ? ' [Đang khóa vẽ]' : ''}
                   {custom ? ` (Riêng: ${custom.length}/11)` : ' (Theo cả lớp)'}
                 </option>
               );
@@ -315,6 +373,80 @@ export const ToolScopeModal: React.FC<ToolScopeModalProps> = ({
             <p className="page-scope-warning" role="alert">
               Cần chọn ít nhất 1 công cụ để học sinh có thể thao tác trên bài học.
             </p>
+          )}
+
+          {targetId !== 'class' && (
+            <label
+              className={`tool-scope-lock-row ${
+                studentLocked ? 'is-locked' : ''
+              }`}
+              htmlFor="toggle-student-drawing-lock"
+            >
+              <input
+                id="toggle-student-drawing-lock"
+                type="checkbox"
+                data-testid="checkbox-student-drawing-lock"
+                checked={studentLocked}
+                onChange={(e) => setStudentLocked(e.target.checked)}
+              />
+              <Lock size={15} />
+              <div className="tool-scope-extra-text">
+                <strong>Khóa vẽ riêng cho {selectedStudentName}</strong>
+                <span>
+                  Ẩn toàn bộ thanh công cụ và khóa chỉnh sửa của riêng học sinh
+                  này (các bạn khác vẫn làm bài bình thường).
+                </span>
+              </div>
+            </label>
+          )}
+
+          {(isRestrictedSelection || !inheritsClassDefault) && (
+            <div
+              className="tool-scope-extra-options"
+              data-testid="tool-scope-history-options"
+            >
+              <label
+                className={`tool-scope-extra-check ${
+                  isViewOnlyMove ? 'is-disabled' : ''
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  data-testid="checkbox-allow-restricted-history"
+                  disabled={isViewOnlyMove}
+                  checked={!isViewOnlyMove && allowHistory}
+                  onChange={(e) => setAllowHistory(e.target.checked)}
+                />
+                <span>
+                  Cho phép <strong>Undo / Redo</strong> khi đang giới hạn công cụ
+                </span>
+              </label>
+
+              <label
+                className={`tool-scope-extra-check ${
+                  isViewOnlyMove ? 'is-disabled' : ''
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  data-testid="checkbox-allow-restricted-clear"
+                  disabled={isViewOnlyMove}
+                  checked={!isViewOnlyMove && allowClear}
+                  onChange={(e) => setAllowClear(e.target.checked)}
+                />
+                <span>
+                  Cho phép <strong>Clear (Xóa hết trang)</strong> khi đang giới
+                  hạn công cụ
+                </span>
+              </label>
+
+              {isViewOnlyMove && (
+                <p className="tool-scope-view-only-note">
+                  Chế độ chỉ xem (<code>Move</code>) luôn tự động ẩn Undo, Redo
+                  và Clear.
+                </p>
+              )}
+            </div>
           )}
 
           <div className="page-scope-modal-footer">

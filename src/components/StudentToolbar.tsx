@@ -78,6 +78,7 @@ interface StudentToolbarProps {
   isStudentFullscreen: boolean;
   onExitStudentFullscreen: () => void;
   allowedToolsOverride?: ToolType[] | null;
+  hideHistoryActions?: boolean;
   hideClearAll?: boolean;
 }
 
@@ -211,6 +212,7 @@ export const StudentToolbar: React.FC<StudentToolbarProps> = ({
   isStudentFullscreen,
   onExitStudentFullscreen,
   allowedToolsOverride = null,
+  hideHistoryActions = false,
   hideClearAll = false,
 }) => {
   const [isHoverOpen, setIsHoverOpen] = useState(false);
@@ -365,45 +367,51 @@ export const StudentToolbar: React.FC<StudentToolbarProps> = ({
         )}
 
         {/* Undo / Redo / Clear all */}
-        <div className="tool-group" role="toolbar" aria-label="History controls">
-          <button
-            type="button"
-            className="kid-tool-btn is-icon-btn"
-            data-testid="btn-undo"
-            disabled={!canUndo}
-            onClick={onUndo}
-            title="Undo"
-            aria-label="Undo"
-          >
-            <Undo2 size={iconSize} />
-          </button>
+        {(!hideHistoryActions || !hideClearAll) && (
+          <div className="tool-group" role="toolbar" aria-label="History controls">
+            {!hideHistoryActions && (
+              <>
+                <button
+                  type="button"
+                  className="kid-tool-btn is-icon-btn"
+                  data-testid="btn-undo"
+                  disabled={!canUndo}
+                  onClick={onUndo}
+                  title="Undo"
+                  aria-label="Undo"
+                >
+                  <Undo2 size={iconSize} />
+                </button>
 
-          <button
-            type="button"
-            className="kid-tool-btn is-icon-btn"
-            data-testid="btn-redo"
-            disabled={!canRedo}
-            onClick={onRedo}
-            title="Redo"
-            aria-label="Redo"
-          >
-            <Redo2 size={iconSize} />
-          </button>
+                <button
+                  type="button"
+                  className="kid-tool-btn is-icon-btn"
+                  data-testid="btn-redo"
+                  disabled={!canRedo}
+                  onClick={onRedo}
+                  title="Redo"
+                  aria-label="Redo"
+                >
+                  <Redo2 size={iconSize} />
+                </button>
+              </>
+            )}
 
-          {!hideClearAll && (
-            <button
-              type="button"
-              className="kid-tool-btn danger-outline compact"
-              data-testid="btn-clear-all"
-              disabled={!hasWork}
-              onClick={onRequestClearAll}
-              title="Clear all marks on this page"
-            >
-              <RotateCcw size={iconSize - 1} />
-              <span>Clear</span>
-            </button>
-          )}
-        </div>
+            {!hideClearAll && (
+              <button
+                type="button"
+                className="kid-tool-btn danger-outline compact"
+                data-testid="btn-clear-all"
+                disabled={!hasWork}
+                onClick={onRequestClearAll}
+                title="Clear all marks on this page"
+              >
+                <RotateCcw size={iconSize - 1} />
+                <span>Clear</span>
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Zoom Controls */}
         <div className="tool-group" role="toolbar" aria-label="Zoom controls">

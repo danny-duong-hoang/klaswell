@@ -34,6 +34,7 @@ export interface ClassroomTimerState {
 export interface RoomControls {
   collaborationMode: CollaborationMode;
   drawingLocked: boolean;
+  drawingLockedByStudent?: Record<string, boolean>;
   pageLock: boolean;
   followTeacher: boolean;
   syncAudio: boolean;
@@ -49,6 +50,8 @@ export interface RoomControls {
   peerGradingAssignments?: Record<string, string>;
   allowedTools?: string[] | null;
   allowedToolsByStudent?: Record<string, string[]>;
+  allowHistoryOnRestrictedTools?: boolean;
+  allowClearOnRestrictedTools?: boolean;
   timer?: ClassroomTimerState;
 }
 
@@ -161,6 +164,7 @@ const DEFAULT_TIMER_STATE: ClassroomTimerState = {
 const DEFAULT_CONTROLS: RoomControls = {
   collaborationMode: 'individual',
   drawingLocked: false,
+  drawingLockedByStudent: {},
   pageLock: false,
   followTeacher: true,
   syncAudio: true,
@@ -176,6 +180,8 @@ const DEFAULT_CONTROLS: RoomControls = {
   peerGradingAssignments: {},
   allowedTools: null,
   allowedToolsByStudent: {},
+  allowHistoryOnRestrictedTools: false,
+  allowClearOnRestrictedTools: false,
   timer: DEFAULT_TIMER_STATE,
 };
 
@@ -2336,11 +2342,17 @@ export class ClassroomRoom extends DurableObject<Env> {
         snapshot as Record<string, unknown>;
 
       if (attachment.role === 'student') {
-        if (controls.drawingLocked) {
+        const isLockedForStudent = Boolean(
+          controls.drawingLocked ||
+            controls.drawingLockedByStudent?.[attachment.participantId]
+        );
+        if (isLockedForStudent) {
           ws.send(
             JSON.stringify({
               type: 'action_rejected',
-              reason: 'Giáo viên đang tạm khóa thao tác vẽ.',
+              reason: controls.drawingLocked
+                ? 'Giáo viên đang tạm khóa thao tác vẽ.'
+                : 'Giáo viên đang tạm khóa thao tác vẽ của bạn.',
             })
           );
           return;
@@ -2480,6 +2492,18 @@ export class ClassroomRoom extends DurableObject<Env> {
           typeof patch.drawingLocked === 'boolean'
             ? patch.drawingLocked
             : current.drawingLocked,
+        drawingLockedByStudent:
+          patch.drawingLockedByStudent &&
+          typeof patch.drawingLockedByStudent === 'object' &&
+          !Array.isArray(patch.drawingLockedByStudent)
+            ? Object.fromEntries(
+                Object.entries(
+                  patch.drawingLockedByStudent as Record<string, unknown>
+                )
+                  .filter(([sid, locked]) => sid.trim().length > 0 && locked === true)
+                  .map(([sid]) => [sid.trim(), true] as const)
+              )
+            : (current.drawingLockedByStudent ?? {}),
         pageLock:
           typeof patch.pageLock === 'boolean'
             ? patch.pageLock
@@ -2596,6 +2620,14 @@ export class ClassroomRoom extends DurableObject<Env> {
                   )
               )
             : (current.allowedToolsByStudent ?? {}),
+        allowHistoryOnRestrictedTools:
+          typeof patch.allowHistoryOnRestrictedTools === 'boolean'
+            ? patch.allowHistoryOnRestrictedTools
+            : Boolean(current.allowHistoryOnRestrictedTools),
+        allowClearOnRestrictedTools:
+          typeof patch.allowClearOnRestrictedTools === 'boolean'
+            ? patch.allowClearOnRestrictedTools
+            : Boolean(current.allowClearOnRestrictedTools),
         timer:
           patch.timer &&
           typeof patch.timer === 'object' &&
@@ -2937,6 +2969,15 @@ export class ClassroomRoom extends DurableObject<Env> {
         const nextMap = { ...nextControls.allowedToolsByStudent };
         delete nextMap[targetId];
         nextControls.allowedToolsByStudent = nextMap;
+        controlsChanged = true;
+      }
+      if (
+        nextControls.drawingLockedByStudent &&
+        targetId in nextControls.drawingLockedByStudent
+      ) {
+        const nextLockMap = { ...nextControls.drawingLockedByStudent };
+        delete nextLockMap[targetId];
+        nextControls.drawingLockedByStudent = nextLockMap;
         controlsChanged = true;
       }
       if (nextControls.peerGradingAssignments) {

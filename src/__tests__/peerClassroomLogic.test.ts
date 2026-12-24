@@ -137,4 +137,29 @@ describe('Peer View & Peer Grading logic', () => {
     expect(getPeerDisplayLabel('s2', STUDENTS, true, 'student')).toBe('Bài #2');
     expect(getPeerDisplayLabel('s2', STUDENTS, true, 'teacher')).toBe('Bình');
   });
+
+  it('enforces per-student drawing lock while leaving other students unrestricted', () => {
+    const controlsWithIndividualLock = {
+      ...BASE_CONTROLS,
+      drawingLockedByStudent: { s1: true },
+    };
+
+    const lockedStudent = getStudentPeerAccess({
+      role: 'student',
+      selfParticipantId: 's1',
+      viewedBoardKey: 's1',
+      controls: controlsWithIndividualLock,
+    });
+    expect(lockedStudent.isReadOnly).toBe(true);
+    expect(lockedStudent.isViewingPeerBoard).toBe(false);
+
+    const unlockedStudent = getStudentPeerAccess({
+      role: 'student',
+      selfParticipantId: 's2',
+      viewedBoardKey: 's2',
+      controls: controlsWithIndividualLock,
+    });
+    expect(unlockedStudent.isReadOnly).toBe(false);
+    expect(unlockedStudent.isViewingPeerBoard).toBe(false);
+  });
 });

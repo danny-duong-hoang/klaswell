@@ -88,6 +88,86 @@ export function sanitizeAllowedToolsByStudent(
   return result;
 }
 
+/**
+ * Sanitizes per-student drawing lock map, keeping only active `true` locks.
+ */
+export function sanitizeDrawingLockedByStudent(
+  raw: unknown
+): Record<string, boolean> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const result: Record<string, boolean> = {};
+  for (const [sid, locked] of Object.entries(raw)) {
+    const cleanId = sid.trim();
+    if (cleanId && locked === true) {
+      result[cleanId] = true;
+    }
+  }
+  return result;
+}
+
+export function isStudentDrawingLocked(
+  controls: Pick<RoomControls, 'drawingLocked' | 'drawingLockedByStudent'>,
+  studentId: string | null | undefined
+): boolean {
+  if (controls.drawingLocked) return true;
+  if (!studentId) return false;
+  return Boolean(controls.drawingLockedByStudent?.[studentId]);
+}
+
+export interface RestrictedToolbarActions {
+  hideHistoryActions: boolean;
+  hideClearAll: boolean;
+}
+
+/**
+ * Enforces Phuong an 1: when a student has restricted tools (class-wide or individual),
+ * Undo/Redo and Clear are hidden by default unless the teacher explicitly enables them
+ * in ToolScopeModal (and always hidden in view-only Move mode).
+ */
+export function resolveRestrictedToolbarActions(params: {
+  role: LiveRole | null | undefined;
+  selfParticipantId: string | null | undefined;
+  controls: Pick<
+    RoomControls,
+    'allowHistoryOnRestrictedTools' | 'allowClearOnRestrictedTools'
+  >;
+  effectiveTools: ToolType[] | null;
+  peerHideClearAll?: boolean;
+}): RestrictedToolbarActions {
+  const {
+    role,
+    selfParticipantId,
+    controls,
+    effectiveTools,
+    peerHideClearAll = false,
+  } = params;
+
+  if (role !== 'student' || !selfParticipantId) {
+    return { hideHistoryActions: false, hideClearAll: false };
+  }
+
+  if (!effectiveTools) {
+    return {
+      hideHistoryActions: false,
+      hideClearAll: Boolean(peerHideClearAll),
+    };
+  }
+
+  const isViewOnlyMove = effectiveTools.every((t) => t === 'pan');
+  if (isViewOnlyMove) {
+    return { hideHistoryActions: true, hideClearAll: true };
+  }
+
+  if (peerHideClearAll) {
+    return { hideHistoryActions: false, hideClearAll: true };
+  }
+
+  return {
+    hideHistoryActions: !Boolean(controls.allowHistoryOnRestrictedTools),
+    hideClearAll: !Boolean(controls.allowClearOnRestrictedTools),
+  };
+}
+
 export interface ResolvedStudentToolScope {
   /** Final tool list override for StudentToolbar, or null if unrestricted */
   effectiveTools: ToolType[] | null;

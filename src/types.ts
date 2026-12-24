@@ -228,6 +228,8 @@ export interface RoomAudioMeta {
 export interface RoomControls {
   collaborationMode: CollaborationMode;
   drawingLocked: boolean;
+  /** Per-student drawing lock map (studentParticipantId -> true) */
+  drawingLockedByStudent?: Record<string, boolean>;
   pageLock: boolean;
   followTeacher: boolean;
   syncAudio: boolean;
@@ -251,6 +253,10 @@ export interface RoomControls {
   allowedTools?: ToolType[] | null;
   /** Per-student worksheet tool overrides (overrides class-wide allowedTools for specific students) */
   allowedToolsByStudent?: Record<string, ToolType[]>;
+  /** Allow Undo/Redo when student worksheet tools are restricted (default false) */
+  allowHistoryOnRestrictedTools?: boolean;
+  /** Allow Clear All when student worksheet tools are restricted (default false) */
+  allowClearOnRestrictedTools?: boolean;
   /** Optional synchronized classroom timer (countdown / stopwatch) */
   timer?: ClassroomTimerState;
 }

@@ -7270,3 +7270,111 @@ textarea {
     width: auto;
   }
 }
+
+
+/* --- Per-Student Drawing Lock & Restricted History/Clear Controls --- */
+.roster-lock-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 5px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.roster-chip.is-locked {
+  border-color: #f59e0b;
+}
+
+.roster-spotlight-btn.is-warning {
+  background: #fef3c7;
+  border-color: #f59e0b;
+  color: #92400e;
+}
+
+.roster-spotlight-btn.is-warning:hover {
+  background: #fde68a;
+}
+
+.tool-scope-lock-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1.5px solid #cbd5e1;
+  background: #f8fafc;
+  cursor: pointer;
+}
+
+.tool-scope-lock-row.is-locked {
+  background: #fffbeb;
+  border-color: #f59e0b;
+  color: #92400e;
+}
+
+.tool-scope-lock-row input[type='checkbox'] {
+  width: 17px;
+  height: 17px;
+  accent-color: #d97706;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.tool-scope-extra-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tool-scope-extra-text strong {
+  font-size: 0.86rem;
+}
+
+.tool-scope-extra-text span {
+  font-size: 0.77rem;
+  color: #64748b;
+  line-height: 1.35;
+}
+
+.tool-scope-lock-row.is-locked .tool-scope-extra-text span {
+  color: #b45309;
+}
+
+.tool-scope-extra-options {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #f8fafc;
+  border: 1.5px solid #e2e8f0;
+}
+
+.tool-scope-extra-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.84rem;
+  color: #1e293b;
+  cursor: pointer;
+}
+
+.tool-scope-extra-check.is-disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.tool-scope-extra-check input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--brand-blue);
+  cursor: pointer;
+}
+
+.tool-scope-view-only-note {
+  margin: 2px 0 0;
+  font-size: 0.76rem;
+  color: #64748b;
+}

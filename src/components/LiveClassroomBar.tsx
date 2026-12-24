@@ -32,6 +32,7 @@ import {
   ALL_WORKSHEET_TOOLS,
   resolveEffectiveToolScope,
   sanitizeAllowedToolsByStudent,
+  sanitizeDrawingLockedByStudent,
 } from '../utils/toolScopeLogic';
 
 interface LiveClassroomBarProps {
@@ -54,6 +55,7 @@ interface LiveClassroomBarProps {
   onSelectBoardKey: (boardKey: string) => void;
   onToggleCollaborationMode: () => void;
   onToggleLockDrawing: () => void;
+  onToggleStudentDrawingLock?: (studentId: string, locked: boolean) => void;
   onTogglePageLock: () => void;
   onOpenPageScopeModal?: () => void;
   onOpenToolScopeModal?: (targetId?: string) => void;
@@ -99,6 +101,7 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
   onSelectBoardKey,
   onToggleCollaborationMode,
   onToggleLockDrawing,
+  onToggleStudentDrawingLock,
   onTogglePageLock,
   onOpenPageScopeModal,
   onOpenToolScopeModal,
@@ -177,6 +180,9 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
     controls.allowedToolsByStudent
   );
   const perStudentToolCount = Object.keys(perStudentToolMap).length;
+  const perStudentLockMap = sanitizeDrawingLockedByStudent(
+    controls.drawingLockedByStudent
+  );
   const classToolsCount = Array.isArray(controls.allowedTools)
     ? controls.allowedTools.length
     : null;
@@ -923,13 +929,16 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
                 const isViewing = activeBoardKey === st.id;
                 const isSpotlighted = controls.spotlightBoardKey === st.id;
                 const studentCustomTools = perStudentToolMap[st.id];
+                const isIndividuallyLocked = Boolean(perStudentLockMap[st.id]);
                 return (
                   <div key={st.id} className="roster-student-wrap">
                     <button
                       type="button"
                       className={`roster-chip ${isViewing ? 'is-selected' : ''} ${
                         isSpotlighted ? 'is-spotlighted' : ''
-                      } ${st.online ? 'is-online' : 'is-offline'}`}
+                      } ${isIndividuallyLocked ? 'is-locked' : ''} ${
+                        st.online ? 'is-online' : 'is-offline'
+                      }`}
                       data-testid={`roster-student-${st.id}`}
                       onClick={() => onSelectBoardKey(st.id)}
                       title={`Xem & chấm bài của ${st.name}`}
@@ -943,6 +952,15 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
                       <span className="roster-page-tag">
                         P.{st.currentPageIndex + 1}
                       </span>
+                      {isIndividuallyLocked && (
+                        <span
+                          className="roster-lock-tag"
+                          data-testid={`roster-lock-tag-${st.id}`}
+                          title={`${st.name} đang bị khóa vẽ cá nhân`}
+                        >
+                          <Lock size={10} />
+                        </span>
+                      )}
                       {studentCustomTools && (
                         <span
                           className="roster-tool-tag"
@@ -960,6 +978,34 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
                         <span className="roster-spotlight-tag">Đang chiếu</span>
                       )}
                     </button>
+
+                    {isViewing && onToggleStudentDrawingLock && (
+                      <button
+                        type="button"
+                        className={`roster-spotlight-btn ${
+                          isIndividuallyLocked ? 'is-warning' : ''
+                        }`}
+                        data-testid={`btn-student-lock-${st.id}`}
+                        onClick={() =>
+                          onToggleStudentDrawingLock(
+                            st.id,
+                            !isIndividuallyLocked
+                          )
+                        }
+                        title={
+                          isIndividuallyLocked
+                            ? `Mở khóa vẽ cho ${st.name}`
+                            : `Khóa vẽ riêng ${st.name}`
+                        }
+                      >
+                        {isIndividuallyLocked ? (
+                          <Unlock size={12} />
+                        ) : (
+                          <Lock size={12} />
+                        )}
+                        <span>{isIndividuallyLocked ? 'Mở vẽ' : 'Khóa vẽ'}</span>
+                      </button>
+                    )}
 
                     {isViewing && onOpenToolScopeModal && (
                       <button

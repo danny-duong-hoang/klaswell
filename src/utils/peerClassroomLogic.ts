@@ -113,7 +113,11 @@ export function getStudentPeerAccess(params: {
     controls.spotlightBoardKey !== null &&
     controls.spotlightBoardKey !== selfParticipantId;
 
-  if (isSpotlightLocked || controls.drawingLocked) {
+  if (
+    isSpotlightLocked ||
+    controls.drawingLocked ||
+    Boolean(controls.drawingLockedByStudent?.[selfParticipantId])
+  ) {
     return {
       activePeerMode,
       canViewAnyPeer,

@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   ALL_WORKSHEET_TOOLS,
+  isStudentDrawingLocked,
   normalizeAllowedTools,
   pickFallbackTool,
   resolveEffectiveToolScope,
+  resolveRestrictedToolbarActions,
   sanitizeAllowedToolsByStudent,
+  sanitizeDrawingLockedByStudent,
 } from '../utils/toolScopeLogic';
 import type { RoomControls } from '../types';
 
@@ -125,5 +128,112 @@ describe('Live classroom student tool permissions logic', () => {
     expect(pickFallbackTool('eraser', ['text', 'pan'])).toBe('text');
     expect(pickFallbackTool('colour', ['tick', 'pan'])).toBe('tick');
     expect(pickFallbackTool('colour', null)).toBe('colour');
+  });
+
+  it('sanitizes and resolves per-student drawing locks', () => {
+    expect(sanitizeDrawingLockedByStudent(null)).toEqual({});
+    expect(
+      sanitizeDrawingLockedByStudent({
+        ' s1 ': true,
+        s2: false,
+        '': true,
+      })
+    ).toEqual({ s1: true });
+
+    expect(
+      isStudentDrawingLocked(
+        { drawingLocked: false, drawingLockedByStudent: { s1: true } },
+        's1'
+      )
+    ).toBe(true);
+    expect(
+      isStudentDrawingLocked(
+        { drawingLocked: false, drawingLockedByStudent: { s1: true } },
+        's2'
+      )
+    ).toBe(false);
+    expect(
+      isStudentDrawingLocked(
+        { drawingLocked: true, drawingLockedByStudent: {} },
+        's2'
+      )
+    ).toBe(true);
+  });
+
+  it('resolves hidden history and clear actions when tools are restricted', () => {
+    const baseControls = {
+      allowHistoryOnRestrictedTools: false,
+      allowClearOnRestrictedTools: false,
+    };
+
+    // Teacher always has history/clear unless peer board explicitly blocks Clear all
+    expect(
+      resolveRestrictedToolbarActions({
+        role: 'teacher',
+        selfParticipantId: 't1',
+        controls: baseControls,
+        effectiveTools: ['line'],
+      })
+    ).toEqual({ hideHistoryActions: false, hideClearAll: false });
+
+    // Unrestricted student keeps history and clear
+    expect(
+      resolveRestrictedToolbarActions({
+        role: 'student',
+        selfParticipantId: 's1',
+        controls: baseControls,
+        effectiveTools: null,
+      })
+    ).toEqual({ hideHistoryActions: false, hideClearAll: false });
+
+    // Restricted student hides history and clear by default
+    expect(
+      resolveRestrictedToolbarActions({
+        role: 'student',
+        selfParticipantId: 's1',
+        controls: baseControls,
+        effectiveTools: ['line', 'pan'],
+      })
+    ).toEqual({ hideHistoryActions: true, hideClearAll: true });
+
+    // Explicit opt-ins re-enable history and/or clear for editable restricted tools
+    expect(
+      resolveRestrictedToolbarActions({
+        role: 'student',
+        selfParticipantId: 's1',
+        controls: {
+          allowHistoryOnRestrictedTools: true,
+          allowClearOnRestrictedTools: true,
+        },
+        effectiveTools: ['line', 'pan'],
+      })
+    ).toEqual({ hideHistoryActions: false, hideClearAll: false });
+
+    // View-only (Move/pan only) always hides both even if opt-ins are true
+    expect(
+      resolveRestrictedToolbarActions({
+        role: 'student',
+        selfParticipantId: 's1',
+        controls: {
+          allowHistoryOnRestrictedTools: true,
+          allowClearOnRestrictedTools: true,
+        },
+        effectiveTools: ['pan'],
+      })
+    ).toEqual({ hideHistoryActions: true, hideClearAll: true });
+
+    // Peer board hides Clear all even if opt-in is enabled, while keeping history actions
+    expect(
+      resolveRestrictedToolbarActions({
+        role: 'student',
+        selfParticipantId: 's1',
+        controls: {
+          allowHistoryOnRestrictedTools: true,
+          allowClearOnRestrictedTools: true,
+        },
+        effectiveTools: null,
+        peerHideClearAll: true,
+      })
+    ).toEqual({ hideHistoryActions: false, hideClearAll: true });
   });
 });

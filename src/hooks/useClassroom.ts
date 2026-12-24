@@ -65,6 +65,7 @@ interface UseClassroomCallbacks {
 const DEFAULT_CONTROLS: RoomControls = {
   collaborationMode: 'individual',
   drawingLocked: false,
+  drawingLockedByStudent: {},
   pageLock: false,
   followTeacher: true,
   syncAudio: true,
@@ -80,6 +81,8 @@ const DEFAULT_CONTROLS: RoomControls = {
   peerGradingAssignments: {},
   allowedTools: null,
   allowedToolsByStudent: {},
+  allowHistoryOnRestrictedTools: false,
+  allowClearOnRestrictedTools: false,
   timer: DEFAULT_TIMER_STATE,
 };
 

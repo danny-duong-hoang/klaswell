@@ -65,6 +65,8 @@ import {
 import {
   pickFallbackTool,
   resolveEffectiveToolScope,
+  resolveRestrictedToolbarActions,
+  sanitizeDrawingLockedByStudent,
 } from './utils/toolScopeLogic';
 import { DEFAULT_TIMER_STATE, toggleTimerRunning } from './utils/timerLogic';
 import {
@@ -1010,9 +1012,15 @@ export const App: React.FC = () => {
     liveSession?.role === 'student' && liveControls.pageLock
   );
 
+  const isIndividuallyDrawingLocked = Boolean(
+    liveSession?.role === 'student' &&
+      liveControls.drawingLockedByStudent?.[liveSession.participantId]
+  );
+
   const hideStudentToolbars = Boolean(
     liveSession?.role === 'student' &&
       (liveControls.drawingLocked ||
+        isIndividuallyDrawingLocked ||
         (liveControls.spotlightBoardKey !== null &&
           liveControls.spotlightBoardKey !== liveSession.participantId))
   );
@@ -1058,6 +1066,14 @@ export const App: React.FC = () => {
     selfParticipantId: liveSession?.participantId,
     controls: liveControls,
     peerAllowedToolsOverride: peerAccess.allowedToolsOverride,
+  });
+
+  const toolbarActionScope = resolveRestrictedToolbarActions({
+    role: liveSession?.role,
+    selfParticipantId: liveSession?.participantId,
+    controls: liveControls,
+    effectiveTools: toolScopeResolution.effectiveTools,
+    peerHideClearAll: peerAccess.hideClearAll,
   });
 
   useEffect(() => {
@@ -1830,18 +1846,44 @@ export const App: React.FC = () => {
   );
 
   const handleUndo = useCallback(() => {
-    if (!focusedPage) return;
+    if (
+      !focusedPage ||
+      isStageReadOnly ||
+      hideStudentToolbars ||
+      toolbarActionScope.hideHistoryActions
+    ) {
+      return;
+    }
     setEditingTextId(null);
     setSelectedEntity(null);
     undoPage(focusedPage.id);
-  }, [focusedPage, undoPage]);
+  }, [
+    focusedPage,
+    isStageReadOnly,
+    hideStudentToolbars,
+    toolbarActionScope.hideHistoryActions,
+    undoPage,
+  ]);
 
   const handleRedo = useCallback(() => {
-    if (!focusedPage) return;
+    if (
+      !focusedPage ||
+      isStageReadOnly ||
+      hideStudentToolbars ||
+      toolbarActionScope.hideHistoryActions
+    ) {
+      return;
+    }
     setEditingTextId(null);
     setSelectedEntity(null);
     redoPage(focusedPage.id);
-  }, [focusedPage, redoPage]);
+  }, [
+    focusedPage,
+    isStageReadOnly,
+    hideStudentToolbars,
+    toolbarActionScope.hideHistoryActions,
+    redoPage,
+  ]);
 
   // Keyboard shortcuts: Undo, Redo, Delete selected entity, and Spacebar temporary Move
   useEffect(() => {
@@ -1909,6 +1951,8 @@ export const App: React.FC = () => {
       } else if (
         selectedEntity &&
         !editingTextId &&
+        !isStageReadOnly &&
+        !hideStudentToolbars &&
         (e.key === 'Delete' ||
           (e.key === 'Backspace' && selectedEntity.kind !== 'text'))
       ) {
@@ -1956,6 +2000,8 @@ export const App: React.FC = () => {
     deleteText,
     deleteLine,
     deleteStamp,
+    isStageReadOnly,
+    hideStudentToolbars,
     isStudentFullscreen,
     handleExitStudentFullscreen,
   ]);
@@ -2950,6 +2996,21 @@ export const App: React.FC = () => {
           onToggleLockDrawing={() =>
             sendTeacherControls({ drawingLocked: !liveControls.drawingLocked })
           }
+          onToggleStudentDrawingLock={
+            liveSession.role === 'teacher'
+              ? (studentId, locked) => {
+                  const nextMap = sanitizeDrawingLockedByStudent(
+                    liveControls.drawingLockedByStudent
+                  );
+                  if (locked) {
+                    nextMap[studentId] = true;
+                  } else {
+                    delete nextMap[studentId];
+                  }
+                  sendTeacherControls({ drawingLockedByStudent: nextMap });
+                }
+              : undefined
+          }
           onTogglePageLock={() =>
             sendTeacherControls({ pageLock: !liveControls.pageLock })
           }
@@ -3209,7 +3270,8 @@ export const App: React.FC = () => {
               isStudentFullscreen={isStudentFullscreen}
               onExitStudentFullscreen={handleExitStudentFullscreen}
               allowedToolsOverride={toolScopeResolution.effectiveTools}
-              hideClearAll={peerAccess.hideClearAll}
+              hideHistoryActions={toolbarActionScope.hideHistoryActions}
+              hideClearAll={toolbarActionScope.hideClearAll}
             />
           ) : (
             <div
@@ -3225,6 +3287,13 @@ export const App: React.FC = () => {
                     <span>
                       Đang xem bài làm của bạn:{' '}
                       <strong>{spotlightStudentName}</strong>
+                    </span>
+                  </>
+                ) : isIndividuallyDrawingLocked && !liveControls.drawingLocked ? (
+                  <>
+                    <Lock size={16} />
+                    <span>
+                      Giáo viên đang tạm khóa quyền vẽ của bạn
                     </span>
                   </>
                 ) : (
@@ -3616,6 +3685,13 @@ export const App: React.FC = () => {
         students={studentParticipantsOnly}
         allowedTools={liveControls.allowedTools}
         allowedToolsByStudent={liveControls.allowedToolsByStudent}
+        allowHistoryOnRestrictedTools={Boolean(
+          liveControls.allowHistoryOnRestrictedTools
+        )}
+        allowClearOnRestrictedTools={Boolean(
+          liveControls.allowClearOnRestrictedTools
+        )}
+        drawingLockedByStudent={liveControls.drawingLockedByStudent}
         onSaveToolScope={(patch) => sendTeacherControls(patch)}
         onClose={() => setShowToolScopeModal(false)}
       />
