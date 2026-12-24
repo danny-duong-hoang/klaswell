@@ -550,60 +550,99 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
 
                   {controls.collaborationMode === 'individual' &&
                     onOpenPeerViewModal &&
-                    (hasMultipleStudents || Boolean(controls.peerViewEnabled)) && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="live-dropdown-item"
-                        data-testid="btn-live-peer-view"
-                        onClick={() => {
-                          setOpenMenu(null);
-                          onOpenPeerViewModal();
-                        }}
-                      >
-                        <Eye size={15} />
-                        <div className="live-dropdown-item-text">
-                          <strong>Xem bài bạn</strong>
-                          <span>Cho HS xem &amp; so sánh bài bạn khác</span>
-                        </div>
-                        <span
-                          className={`live-dropdown-pill ${
-                            controls.peerViewEnabled ? 'is-active' : ''
-                          }`}
+                    (() => {
+                      const peerViewDisabled =
+                        !hasMultipleStudents &&
+                        !Boolean(controls.peerViewEnabled);
+                      return (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="live-dropdown-item"
+                          data-testid="btn-live-peer-view"
+                          disabled={peerViewDisabled}
+                          title={
+                            peerViewDisabled
+                              ? 'Cần ít nhất 2 học sinh trong lớp để bật Xem bài bạn'
+                              : undefined
+                          }
+                          onClick={() => {
+                            if (peerViewDisabled) return;
+                            setOpenMenu(null);
+                            onOpenPeerViewModal();
+                          }}
                         >
-                          {controls.peerViewEnabled ? 'Đang bật' : 'Tắt'}
-                        </span>
-                      </button>
-                    )}
+                          <Eye size={15} />
+                          <div className="live-dropdown-item-text">
+                            <strong>Xem bài bạn</strong>
+                            <span>
+                              {peerViewDisabled
+                                ? 'Cần ít nhất 2 học sinh để sử dụng'
+                                : 'Cho HS xem & so sánh bài bạn khác'}
+                            </span>
+                          </div>
+                          <span
+                            className={`live-dropdown-pill ${
+                              controls.peerViewEnabled ? 'is-active' : ''
+                            }`}
+                          >
+                            {controls.peerViewEnabled
+                              ? 'Đang bật'
+                              : peerViewDisabled
+                                ? 'Cần 2+ HS'
+                                : 'Tắt'}
+                          </span>
+                        </button>
+                      );
+                    })()}
 
                   {controls.collaborationMode === 'individual' &&
                     onOpenPeerGradingModal &&
-                    (hasMultipleStudents ||
-                      Boolean(controls.peerGradingEnabled)) && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="live-dropdown-item"
-                        data-testid="btn-live-peer-grading"
-                        onClick={() => {
-                          setOpenMenu(null);
-                          onOpenPeerGradingModal();
-                        }}
-                      >
-                        <UserCheck size={15} />
-                        <div className="live-dropdown-item-text">
-                          <strong>Chấm chéo 1-1</strong>
-                          <span>Ghép cặp học sinh chấm bài cho nhau</span>
-                        </div>
-                        <span
-                          className={`live-dropdown-pill ${
-                            controls.peerGradingEnabled ? 'is-warning' : ''
-                          }`}
+                    (() => {
+                      const peerGradingDisabled =
+                        !hasMultipleStudents &&
+                        !Boolean(controls.peerGradingEnabled);
+                      return (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="live-dropdown-item"
+                          data-testid="btn-live-peer-grading"
+                          disabled={peerGradingDisabled}
+                          title={
+                            peerGradingDisabled
+                              ? 'Cần ít nhất 2 học sinh trong lớp để bật Chấm chéo 1-1'
+                              : undefined
+                          }
+                          onClick={() => {
+                            if (peerGradingDisabled) return;
+                            setOpenMenu(null);
+                            onOpenPeerGradingModal();
+                          }}
                         >
-                          {controls.peerGradingEnabled ? 'Đang bật' : 'Tắt'}
-                        </span>
-                      </button>
-                    )}
+                          <UserCheck size={15} />
+                          <div className="live-dropdown-item-text">
+                            <strong>Chấm chéo 1-1</strong>
+                            <span>
+                              {peerGradingDisabled
+                                ? 'Cần ít nhất 2 học sinh để sử dụng'
+                                : 'Ghép cặp học sinh chấm bài cho nhau'}
+                            </span>
+                          </div>
+                          <span
+                            className={`live-dropdown-pill ${
+                              controls.peerGradingEnabled ? 'is-warning' : ''
+                            }`}
+                          >
+                            {controls.peerGradingEnabled
+                              ? 'Đang bật'
+                              : peerGradingDisabled
+                                ? 'Cần 2+ HS'
+                                : 'Tắt'}
+                          </span>
+                        </button>
+                      );
+                    })()}
 
                   {hasAudio && (
                     <button

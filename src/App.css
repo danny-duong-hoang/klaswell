@@ -7018,15 +7018,20 @@ textarea {
   transition: background 0.12s ease;
 }
 
-.live-dropdown-item:hover {
+.live-dropdown-item:hover:not(:disabled) {
   background: #f1f5f9;
+}
+
+.live-dropdown-item:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
 }
 
 .live-dropdown-item.is-danger {
   color: #b91c1c;
 }
 
-.live-dropdown-item.is-danger:hover {
+.live-dropdown-item.is-danger:hover:not(:disabled) {
   background: #fef2f2;
 }
 
