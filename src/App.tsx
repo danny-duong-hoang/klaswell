@@ -2589,7 +2589,7 @@ export const App: React.FC = () => {
 
     return (
       <WorksheetStage
-        key={`${paneBoardKey}-${slot}-${pid}`}
+        key={`${paneBoardKey}-${slot}`}
         page={page}
         paneLabel={paneLabel}
         isFocusedPane={isFocused}

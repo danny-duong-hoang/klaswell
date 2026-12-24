@@ -358,6 +358,37 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
     setFlashingPinId(null);
   }, []);
 
+  const prevPageIdRef = useRef<string>(page.id);
+  useLayoutEffect(() => {
+    if (prevPageIdRef.current === page.id) return;
+    prevPageIdRef.current = page.id;
+
+    activePointerIdRef.current = null;
+    activeStrokeRef.current = null;
+    shiftStrokeLockRef.current = null;
+    dragTextRef.current = null;
+    resizeTextRef.current = null;
+    dragLineRef.current = null;
+    dragStampRef.current = null;
+    dragPinRef.current = null;
+    panStateRef.current = null;
+    pendingZoomAnchorRef.current = null;
+    lastInitializedEditIdRef.current = null;
+    isComposingRef.current = false;
+
+    setDraftLine(null);
+    setDraftStamp(null);
+    setResizingTextWidth(null);
+    setPinDraft(null);
+    setCursorPreview((prev) => (prev.visible ? { ...prev, visible: false } : prev));
+    clearPinFlashGlow();
+
+    if (viewportRef.current) {
+      viewportRef.current.scrollTop = 0;
+      viewportRef.current.scrollLeft = 0;
+    }
+  }, [page.id, clearPinFlashGlow]);
+
   const triggerPinFlashGlow = useCallback((pinId: string) => {
     if (pinFlashTimerRef.current !== null) {
       window.clearTimeout(pinFlashTimerRef.current);
@@ -439,8 +470,9 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
     naturalHeight
   );
 
-  // Observe this pane's own viewport size
-  useEffect(() => {
+  // Observe this pane's own viewport size synchronously before first paint
+  // so initial render never flashes the fallback 800x600 size.
+  useLayoutEffect(() => {
     const viewportEl = viewportRef.current;
     if (!viewportEl) return;
 
