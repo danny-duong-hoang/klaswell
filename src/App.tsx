@@ -2704,15 +2704,17 @@ export const App: React.FC = () => {
             </div>
           </div>
 
-          <div className="header-audio-slot">
-            <AudioPlayerBar
-              audio={audio}
-              syncEnabled={Boolean(liveSession && liveControls.syncAudio)}
-              isTeacherHost={!liveSession || liveSession.role === 'teacher'}
-              remotePlayback={liveRoom?.audioPlayback ?? null}
-              onBroadcastAudioSync={sendAudioSync}
-            />
-          </div>
+          {audio && (
+            <div className="header-audio-slot">
+              <AudioPlayerBar
+                audio={audio}
+                syncEnabled={Boolean(liveSession && liveControls.syncAudio)}
+                isTeacherHost={!liveSession || liveSession.role === 'teacher'}
+                remotePlayback={liveRoom?.audioPlayback ?? null}
+                onBroadcastAudioSync={sendAudioSync}
+              />
+            </div>
+          )}
 
           <div className="header-actions">
             {(!liveSession || liveSession.role === 'teacher') && (
@@ -2792,8 +2794,8 @@ export const App: React.FC = () => {
                   onClick={handleEnterStudentFullscreen}
                   title="Mở chế độ Full màn hình chỉ có công cụ của học sinh"
                 >
-                  <Maximize size={16} />
-                  <span>Full màn hình</span>
+                  <Maximize size={15} />
+                  <span>Full</span>
                 </button>
 
                 {(!liveSession || liveSession.role === 'teacher') && (
@@ -2804,13 +2806,14 @@ export const App: React.FC = () => {
                     }`}
                     data-testid="teacher-drawer-toggle"
                     onClick={() => setIsTeacherDrawerOpen((prev) => !prev)}
+                    title="Mở/đóng mục tải đề PDF, Ảnh, Bài đọc & File nghe"
                   >
-                    <Settings2 size={17} />
-                    <span>Thiết lập đề &amp; Audio</span>
+                    <Settings2 size={16} />
+                    <span>Đề &amp; Audio</span>
                     {isTeacherDrawerOpen ? (
-                      <ChevronUp size={16} />
+                      <ChevronUp size={15} />
                     ) : (
-                      <ChevronDown size={16} />
+                      <ChevronDown size={15} />
                     )}
                   </button>
                 )}
@@ -2820,27 +2823,27 @@ export const App: React.FC = () => {
             {(!liveSession || liveSession.role === 'teacher') && !isDashboardView && (
               <button
                 type="button"
-                className={`teacher-toggle-btn ${
+                className={`teacher-toggle-btn is-icon-only ${
                   activeTimerState.visible ? 'is-open' : ''
                 }`}
                 data-testid="btn-toggle-timer"
                 onClick={handleToggleTimerWidget}
-                title="Mở đồng hồ đếm ngược / đếm xuôi trên màn hình"
+                title="Đồng hồ đếm ngược / đếm xuôi"
+                aria-label="Đồng hồ"
               >
                 <Timer size={17} />
-                <span>Đồng hồ</span>
               </button>
             )}
 
             <button
               type="button"
-              className="teacher-toggle-btn settings-trigger-btn"
+              className="teacher-toggle-btn is-icon-only settings-trigger-btn"
               data-testid="btn-settings"
               onClick={() => setShowSettingsModal(true)}
               title="Cài đặt hiển thị & phím tắt"
+              aria-label="Settings"
             >
               <SlidersHorizontal size={17} />
-              <span>Settings</span>
             </button>
           </div>
         </header>

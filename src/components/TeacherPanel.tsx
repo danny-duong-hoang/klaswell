@@ -96,7 +96,7 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
           </h2>
           {variant === 'onboarding' && (
             <p className="teacher-subtitle">
-              Tải lên tài liệu <strong>PDF nhiều trang</strong> hoặc <strong>ảnh PNG / JPEG</strong> (hỗ trợ đầy đủ công cụ giảng dạy: nối dây, điền từ, điền chữ cái, đánh dấu ✓/◯, tô dạ quang và tô màu).
+              Tải <strong>PDF / Ảnh đề</strong> hoặc soạn <strong>Bài đọc Text</strong> để bắt đầu giảng dạy tương tác.
             </p>
           )}
         </div>
@@ -167,9 +167,9 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
             <ImagePlus size={26} />
           </div>
           <div className="upload-card-body">
-            <h3>1. Đề bài PDF, Hình ảnh &amp; Bài đọc Text (Bắt buộc)</h3>
+            <h3>1. Đề bài &amp; Bài đọc (Bắt buộc)</h3>
             <p className="upload-hint">
-              Hỗ trợ kết hợp linh hoạt trong cùng một buổi học: tải lên <strong>PDF nhiều trang</strong>, <strong>ảnh PNG / JPEG</strong> và soạn thêm <strong>Bài đọc &amp; Câu hỏi tương tác (Text)</strong>.
+              Hỗ trợ <strong>PDF nhiều trang</strong>, <strong>ảnh PNG / JPEG</strong> và <strong>Bài đọc Text</strong>.
             </p>
             {hasPages && activePage ? (
               <div
@@ -292,7 +292,7 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
           <div className="upload-card-body">
             <h3>2. File nghe (Tùy chọn)</h3>
             <p className="upload-hint">
-              Dành cho các phần Listening (MP3, WAV, OGG, M4A). Các bài Reading &amp; Writing có thể bỏ qua.
+              MP3, WAV, OGG, M4A cho bài Listening (có thể bỏ qua).
             </p>
             {audio ? (
               <div
@@ -342,7 +342,7 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
       <p className="privacy-footnote">
         <ShieldCheck size={15} />
         <span>
-          Toàn bộ file PDF, ảnh đề và audio chỉ được xử lý cục bộ ngay trong trình duyệt, không tải lên máy chủ và không lưu tài khoản.
+          File PDF, ảnh và audio được xử lý cục bộ trên trình duyệt (chỉ đồng bộ khi bạn mở Lớp học Live).
         </span>
       </p>
     </section>

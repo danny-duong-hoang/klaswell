@@ -56,10 +56,10 @@ textarea {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
-  padding: 10px 18px;
+  gap: 10px;
+  padding: 8px 16px;
   background: var(--bg-surface);
-  border-bottom: 2px solid var(--border-subtle);
+  border-bottom: 1.5px solid var(--border-subtle);
   box-shadow: var(--shadow-sm);
   flex-wrap: wrap;
   flex-shrink: 0;
@@ -94,8 +94,8 @@ textarea {
 }
 
 .header-audio-slot {
-  flex: 1 1 340px;
-  max-width: 600px;
+  flex: 1 1 260px;
+  max-width: 460px;
   display: flex;
   justify-content: center;
 }
@@ -103,21 +103,22 @@ textarea {
 .header-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-shrink: 0;
   flex-wrap: wrap;
+  margin-left: auto;
 }
 
 .student-fs-trigger-btn {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 9px 14px;
-  border-radius: 10px;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 9px;
   border: 1.5px solid #6366f1;
   background: linear-gradient(135deg, #4f46e5, #2563eb);
   color: #ffffff;
-  font-size: 0.88rem;
+  font-size: 0.84rem;
   font-weight: 700;
   cursor: pointer;
   box-shadow: 0 2px 8px rgba(79, 70, 229, 0.25);
@@ -145,16 +146,21 @@ textarea {
 .teacher-toggle-btn {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 9px 14px;
-  border-radius: 10px;
+  gap: 6px;
+  padding: 7px 11px;
+  border-radius: 9px;
   border: 1.5px solid var(--border-strong);
   background: #f8fafc;
   color: var(--text-primary);
-  font-size: 0.88rem;
+  font-size: 0.84rem;
   font-weight: 600;
   cursor: pointer;
   transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.teacher-toggle-btn.is-icon-only {
+  padding: 7px 9px;
 }
 
 .teacher-toggle-btn:hover {
@@ -1006,30 +1012,38 @@ textarea {
 .tool-group {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   flex-wrap: wrap;
 }
 
 .kid-tool-btn {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  min-height: 44px;
-  padding: 8px 14px;
-  border-radius: 12px;
-  border: 2px solid #dbe4f0;
+  justify-content: center;
+  gap: 5px;
+  min-height: 38px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1.5px solid #dbe4f0;
   background: #f8fafc;
   color: #1e293b;
-  font-size: 0.95rem;
+  font-size: 0.86rem;
   font-weight: 700;
   cursor: pointer;
   user-select: none;
+  white-space: nowrap;
   transition: all 0.14s ease;
 }
 
 .kid-tool-btn.compact {
-  padding: 8px 11px;
-  font-size: 0.9rem;
+  padding: 6px 9px;
+  font-size: 0.84rem;
+}
+
+.kid-tool-btn.is-icon-btn {
+  width: 36px;
+  min-width: 36px;
+  padding: 6px;
 }
 
 .kid-tool-btn:hover:not(:disabled):not(.is-active) {
@@ -1064,9 +1078,9 @@ textarea {
 }
 
 .zoom-readout {
-  min-width: 54px;
+  min-width: 44px;
   text-align: center;
-  font-size: 0.9rem;
+  font-size: 0.84rem;
   font-weight: 800;
   color: #334155;
   font-variant-numeric: tabular-nums;
@@ -1075,16 +1089,17 @@ textarea {
 .kid-download-btn {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  padding: 8px 18px;
-  border-radius: 12px;
+  gap: 7px;
+  min-height: 38px;
+  padding: 6px 14px;
+  border-radius: 10px;
   border: none;
   background: linear-gradient(135deg, #16a34a, #15803d);
   color: #ffffff;
-  font-size: 0.98rem;
+  font-size: 0.88rem;
   font-weight: 800;
   cursor: pointer;
+  white-space: nowrap;
   box-shadow: 0 3px 10px rgba(22, 163, 74, 0.26);
   transition: filter 0.15s ease, transform 0.1s ease;
 }
@@ -2125,15 +2140,16 @@ textarea {
 .live-launch-btn {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 8px 14px;
-  border-radius: 12px;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 9px;
   border: 1.5px solid #2563eb;
   background: linear-gradient(135deg, #2563eb, #1d4ed8);
   color: #ffffff;
-  font-size: 0.88rem;
+  font-size: 0.84rem;
   font-weight: 700;
   cursor: pointer;
+  white-space: nowrap;
   box-shadow: 0 2px 8px rgba(37, 99, 235, 0.25);
   transition: transform 0.12s ease, box-shadow 0.12s ease;
 }

@@ -133,15 +133,7 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
   }, [autoplayBlocked, isStudentLocked, remotePlayback]);
 
   if (!audio) {
-    return (
-      <div className="audio-empty-banner" data-testid="no-audio-notice" role="status">
-        <VolumeX size={18} className="audio-empty-icon" />
-        <span>
-          Chưa có file nghe — Giáo viên có thể tải lên file audio (MP3) ở mục{' '}
-          <strong>Thiết lập đề &amp; Audio</strong>.
-        </span>
-      </div>
-    );
+    return null;
   }
 
   const togglePlayPause = async () => {

@@ -368,36 +368,39 @@ export const StudentToolbar: React.FC<StudentToolbarProps> = ({
         <div className="tool-group" role="toolbar" aria-label="History controls">
           <button
             type="button"
-            className="kid-tool-btn"
+            className="kid-tool-btn is-icon-btn"
             data-testid="btn-undo"
             disabled={!canUndo}
             onClick={onUndo}
+            title="Undo"
+            aria-label="Undo"
           >
             <Undo2 size={iconSize} />
-            <span>Undo</span>
           </button>
 
           <button
             type="button"
-            className="kid-tool-btn"
+            className="kid-tool-btn is-icon-btn"
             data-testid="btn-redo"
             disabled={!canRedo}
             onClick={onRedo}
+            title="Redo"
+            aria-label="Redo"
           >
             <Redo2 size={iconSize} />
-            <span>Redo</span>
           </button>
 
           {!hideClearAll && (
             <button
               type="button"
-              className="kid-tool-btn danger-outline"
+              className="kid-tool-btn danger-outline compact"
               data-testid="btn-clear-all"
               disabled={!hasWork}
               onClick={onRequestClearAll}
+              title="Clear all marks on this page"
             >
               <RotateCcw size={iconSize - 1} />
-              <span>Clear all</span>
+              <span>Clear</span>
             </button>
           )}
         </div>
@@ -406,14 +409,14 @@ export const StudentToolbar: React.FC<StudentToolbarProps> = ({
         <div className="tool-group" role="toolbar" aria-label="Zoom controls">
           <button
             type="button"
-            className="kid-tool-btn compact"
+            className="kid-tool-btn is-icon-btn"
             data-testid="btn-zoom-out"
             disabled={!canZoomOut}
             onClick={onZoomOut}
             title="Zoom out (Ctrl + Scroll Down)"
+            aria-label="Zoom out"
           >
             <ZoomOut size={iconSize} />
-            <span>Zoom out</span>
           </button>
 
           <span className="zoom-readout" data-testid="zoom-readout">
@@ -422,14 +425,14 @@ export const StudentToolbar: React.FC<StudentToolbarProps> = ({
 
           <button
             type="button"
-            className="kid-tool-btn compact"
+            className="kid-tool-btn is-icon-btn"
             data-testid="btn-zoom-in"
             disabled={!canZoomIn}
             onClick={onZoomIn}
             title="Zoom in (Ctrl + Scroll Up)"
+            aria-label="Zoom in"
           >
             <ZoomIn size={iconSize} />
-            <span>Zoom in</span>
           </button>
 
           <button
