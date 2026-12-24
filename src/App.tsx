@@ -2883,6 +2883,7 @@ export const App: React.FC = () => {
               : undefined
           }
           isClosingRoom={isClosingLiveRoom}
+          isStudentFullscreen={isStudentFullscreen}
           totalPagesCount={pages.length}
           visiblePagesCount={studentAllowedPagesCount}
           onOpenPageScopeModal={

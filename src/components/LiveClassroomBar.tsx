@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   BookLock,
   Check,
   CheckCircle2,
+  ChevronDown,
   Columns2,
   Copy,
   Eye,
@@ -13,6 +14,7 @@ import {
   MousePointerClick,
   RefreshCw,
   Send,
+  SlidersHorizontal,
   Timer,
   Trash2,
   Unlock,
@@ -70,6 +72,7 @@ interface LiveClassroomBarProps {
   onLeaveRoom: () => void;
   onCloseAndDeleteRoom?: () => void;
   isClosingRoom?: boolean;
+  isStudentFullscreen?: boolean;
 }
 
 export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
@@ -111,8 +114,41 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
   onLeaveRoom,
   onCloseAndDeleteRoom,
   isClosingRoom = false,
+  isStudentFullscreen = false,
 }) => {
   const [copied, setCopied] = useState(false);
+  const [openMenu, setOpenMenu] = useState<'permissions' | 'exit' | null>(null);
+  const permissionsMenuRef = useRef<HTMLDivElement | null>(null);
+  const exitMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!openMenu) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (
+        openMenu === 'permissions' &&
+        permissionsMenuRef.current?.contains(target)
+      ) {
+        return;
+      }
+      if (openMenu === 'exit' && exitMenuRef.current?.contains(target)) {
+        return;
+      }
+      setOpenMenu(null);
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpenMenu(null);
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [openMenu]);
 
   const students = participants.filter((p) => p.role === 'student');
   const onlineStudents = students.filter((p) => p.online);
@@ -137,6 +173,18 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
   const classToolsCount = Array.isArray(controls.allowedTools)
     ? controls.allowedTools.length
     : null;
+
+  const activePermissionBadgeCount =
+    (controls.collaborationMode === 'shared' ? 1 : 0) +
+    (Array.isArray(controls.allowedPageIds) ? 1 : 0) +
+    (toolScopeInfo.hasAnyRoomRestriction ? 1 : 0) +
+    (controls.peerViewEnabled ? 1 : 0) +
+    (controls.peerGradingEnabled ? 1 : 0);
+
+  const hasWarningPermission =
+    toolScopeInfo.hasAnyRoomRestriction ||
+    Array.isArray(controls.allowedPageIds) ||
+    Boolean(controls.peerGradingEnabled);
 
   const handleCopyLink = async () => {
     const url = `${window.location.origin}/?room=${roomCode}`;
@@ -193,23 +241,6 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
             <button
               type="button"
               className={`live-chip-btn ${
-                controls.collaborationMode === 'shared' ? 'is-active' : ''
-              }`}
-              data-testid="btn-live-collab-mode"
-              onClick={onToggleCollaborationMode}
-              title="Chuyển giữa chế độ làm riêng từng học sinh và bảng chung 1-1"
-            >
-              <Users size={14} />
-              <span>
-                {controls.collaborationMode === 'shared'
-                  ? 'Bảng chung (1-1)'
-                  : 'Riêng từng HS'}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              className={`live-chip-btn ${
                 controls.drawingLocked ? 'is-warning' : ''
               }`}
               data-testid="btn-live-lock"
@@ -217,7 +248,7 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
               title="Khóa quyền vẽ và ẩn thanh công cụ của học sinh"
             >
               {controls.drawingLocked ? <Lock size={14} /> : <Unlock size={14} />}
-              <span>{controls.drawingLocked ? 'Đang khóa vẽ HS' : 'Khóa vẽ HS'}</span>
+              <span>{controls.drawingLocked ? 'Đang khóa vẽ' : 'Khóa vẽ'}</span>
             </button>
 
             <button
@@ -230,88 +261,8 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
               title="Khóa không cho học sinh tự chuyển sang trang khác"
             >
               <BookLock size={14} />
-              <span>{controls.pageLock ? 'Đang khóa trang' : 'Khóa trang HS'}</span>
+              <span>{controls.pageLock ? 'Đang khóa trang' : 'Khóa trang'}</span>
             </button>
-
-            {totalPagesCount > 1 && onOpenPageScopeModal && (
-              <button
-                type="button"
-                className={`live-chip-btn ${
-                  Array.isArray(controls.allowedPageIds) ? 'is-warning' : ''
-                }`}
-                data-testid="btn-live-page-scope"
-                onClick={onOpenPageScopeModal}
-                title="Chọn các trang học sinh được phép xem và làm bài (ẩn các trang còn lại)"
-              >
-                <Layers size={14} />
-                <span>
-                  {Array.isArray(controls.allowedPageIds)
-                    ? `Trang HS: ${visiblePagesCount}/${totalPagesCount}`
-                    : 'Trang HS: Tất cả'}
-                </span>
-              </button>
-            )}
-
-            {onOpenToolScopeModal && (
-              <button
-                type="button"
-                className={`live-chip-btn ${
-                  toolScopeInfo.hasAnyRoomRestriction ? 'is-warning' : ''
-                }`}
-                data-testid="btn-live-tool-scope"
-                onClick={() => onOpenToolScopeModal('class')}
-                title="Giới hạn công cụ vẽ/viết cho cả lớp hoặc cấp riêng từng học sinh"
-              >
-                <Wrench size={14} />
-                <span>
-                  {classToolsCount !== null
-                    ? `Công cụ HS: ${classToolsCount}/${ALL_WORKSHEET_TOOLS.length}${
-                        perStudentToolCount > 0 ? ` (+${perStudentToolCount})` : ''
-                      }`
-                    : perStudentToolCount > 0
-                      ? `Công cụ HS: Riêng (${perStudentToolCount} HS)`
-                      : 'Công cụ HS: Tất cả'}
-                </span>
-              </button>
-            )}
-
-            {controls.collaborationMode === 'individual' &&
-              onOpenPeerViewModal &&
-              (hasMultipleStudents || Boolean(controls.peerViewEnabled)) && (
-                <button
-                  type="button"
-                  className={`live-chip-btn ${
-                    controls.peerViewEnabled ? 'is-active' : ''
-                  }`}
-                  data-testid="btn-live-peer-view"
-                  onClick={onOpenPeerViewModal}
-                  title="Cho phép học sinh xem và so sánh bài của các bạn khác"
-                >
-                  <Eye size={14} />
-                  <span>
-                    {controls.peerViewEnabled ? 'Đang mở Xem bài' : 'Xem bài bạn'}
-                  </span>
-                </button>
-              )}
-
-            {controls.collaborationMode === 'individual' &&
-              onOpenPeerGradingModal &&
-              (hasMultipleStudents || Boolean(controls.peerGradingEnabled)) && (
-                <button
-                  type="button"
-                  className={`live-chip-btn ${
-                    controls.peerGradingEnabled ? 'is-warning' : ''
-                  }`}
-                  data-testid="btn-live-peer-grading"
-                  onClick={onOpenPeerGradingModal}
-                  title="Ghép cặp học sinh chấm điểm chéo 1-1 cho nhau"
-                >
-                  <UserCheck size={14} />
-                  <span>
-                    {controls.peerGradingEnabled ? 'Đang Chấm chéo' : 'Chấm chéo'}
-                  </span>
-                </button>
-              )}
 
             <button
               type="button"
@@ -326,21 +277,6 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
               <span>Theo trang GV</span>
             </button>
 
-            {hasAudio && (
-              <button
-                type="button"
-                className={`live-chip-btn ${
-                  controls.syncAudio ? 'is-active' : ''
-                }`}
-                data-testid="btn-live-sync-audio"
-                onClick={onToggleSyncAudio}
-                title="Đồng bộ Play/Pause/Tua Audio từ giáo viên tới học sinh"
-              >
-                <Volume2 size={14} />
-                <span>Đồng bộ Audio</span>
-              </button>
-            )}
-
             <button
               type="button"
               className={`live-chip-btn ${isLaserMode ? 'is-danger' : ''}`}
@@ -352,24 +288,250 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
               <span>{isLaserMode ? 'Tắt Laser' : 'Laser'}</span>
             </button>
 
-            {onToggleTimerWidget && (
+            {/* Consolidated Classroom Permissions & Modes Menu */}
+            <div className="live-dropdown-wrap" ref={permissionsMenuRef}>
               <button
                 type="button"
                 className={`live-chip-btn ${
-                  controls.timer?.visible
-                    ? controls.timer.running
-                      ? 'is-warning'
-                      : 'is-active'
-                    : ''
+                  hasWarningPermission
+                    ? 'is-warning'
+                    : activePermissionBadgeCount > 0 ||
+                        openMenu === 'permissions'
+                      ? 'is-active'
+                      : ''
                 }`}
-                data-testid="btn-live-timer"
-                onClick={onToggleTimerWidget}
-                title="Bật/tắt đồng hồ đếm ngược / đếm xuôi cho cả lớp"
+                data-testid="btn-live-permissions-menu"
+                onClick={() =>
+                  setOpenMenu((prev) =>
+                    prev === 'permissions' ? null : 'permissions'
+                  )
+                }
+                aria-expanded={openMenu === 'permissions'}
+                title="Chế độ lớp, Phạm vi trang, Công cụ, Xem bài bạn, Chấm chéo & Audio"
               >
-                <Timer size={14} />
-                <span>Đồng hồ</span>
+                <SlidersHorizontal size={14} />
+                <span>Quyền &amp; Chế độ</span>
+                {activePermissionBadgeCount > 0 && (
+                  <span className="live-menu-count-badge">
+                    {activePermissionBadgeCount}
+                  </span>
+                )}
+                <ChevronDown size={13} />
               </button>
-            )}
+
+              {openMenu === 'permissions' && (
+                <div
+                  className="live-dropdown-popover"
+                  data-testid="live-permissions-popover"
+                  role="menu"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="live-dropdown-item"
+                    data-testid="btn-live-collab-mode"
+                    onClick={() => {
+                      onToggleCollaborationMode();
+                      setOpenMenu(null);
+                    }}
+                  >
+                    <Users size={15} />
+                    <div className="live-dropdown-item-text">
+                      <strong>Chế độ bảng</strong>
+                      <span>
+                        {controls.collaborationMode === 'shared'
+                          ? 'Đang mở: Bảng chung (1-1)'
+                          : 'Đang mở: Riêng từng HS'}
+                      </span>
+                    </div>
+                    <span
+                      className={`live-dropdown-pill ${
+                        controls.collaborationMode === 'shared'
+                          ? 'is-active'
+                          : ''
+                      }`}
+                    >
+                      {controls.collaborationMode === 'shared'
+                        ? 'Chung 1-1'
+                        : 'Riêng HS'}
+                    </span>
+                  </button>
+
+                  {totalPagesCount > 1 && onOpenPageScopeModal && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="live-dropdown-item"
+                      data-testid="btn-live-page-scope"
+                      onClick={() => {
+                        setOpenMenu(null);
+                        onOpenPageScopeModal();
+                      }}
+                    >
+                      <Layers size={15} />
+                      <div className="live-dropdown-item-text">
+                        <strong>Phạm vi trang HS</strong>
+                        <span>Ẩn/hiện các trang học sinh được làm</span>
+                      </div>
+                      <span
+                        className={`live-dropdown-pill ${
+                          Array.isArray(controls.allowedPageIds)
+                            ? 'is-warning'
+                            : ''
+                        }`}
+                      >
+                        {Array.isArray(controls.allowedPageIds)
+                          ? `${visiblePagesCount}/${totalPagesCount}`
+                          : 'Tất cả'}
+                      </span>
+                    </button>
+                  )}
+
+                  {onOpenToolScopeModal && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="live-dropdown-item"
+                      data-testid="btn-live-tool-scope"
+                      onClick={() => {
+                        setOpenMenu(null);
+                        onOpenToolScopeModal('class');
+                      }}
+                    >
+                      <Wrench size={15} />
+                      <div className="live-dropdown-item-text">
+                        <strong>Công cụ HS</strong>
+                        <span>Giới hạn bút/công cụ cho cả lớp hoặc từng em</span>
+                      </div>
+                      <span
+                        className={`live-dropdown-pill ${
+                          toolScopeInfo.hasAnyRoomRestriction ? 'is-warning' : ''
+                        }`}
+                      >
+                        {classToolsCount !== null
+                          ? `${classToolsCount}/${ALL_WORKSHEET_TOOLS.length}${
+                              perStudentToolCount > 0
+                                ? ` +${perStudentToolCount}`
+                                : ''
+                            }`
+                          : perStudentToolCount > 0
+                            ? `${perStudentToolCount} HS`
+                            : 'Tất cả'}
+                      </span>
+                    </button>
+                  )}
+
+                  {controls.collaborationMode === 'individual' &&
+                    onOpenPeerViewModal &&
+                    (hasMultipleStudents || Boolean(controls.peerViewEnabled)) && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="live-dropdown-item"
+                        data-testid="btn-live-peer-view"
+                        onClick={() => {
+                          setOpenMenu(null);
+                          onOpenPeerViewModal();
+                        }}
+                      >
+                        <Eye size={15} />
+                        <div className="live-dropdown-item-text">
+                          <strong>Xem bài bạn</strong>
+                          <span>Cho HS xem &amp; so sánh bài bạn khác</span>
+                        </div>
+                        <span
+                          className={`live-dropdown-pill ${
+                            controls.peerViewEnabled ? 'is-active' : ''
+                          }`}
+                        >
+                          {controls.peerViewEnabled ? 'Đang bật' : 'Tắt'}
+                        </span>
+                      </button>
+                    )}
+
+                  {controls.collaborationMode === 'individual' &&
+                    onOpenPeerGradingModal &&
+                    (hasMultipleStudents ||
+                      Boolean(controls.peerGradingEnabled)) && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="live-dropdown-item"
+                        data-testid="btn-live-peer-grading"
+                        onClick={() => {
+                          setOpenMenu(null);
+                          onOpenPeerGradingModal();
+                        }}
+                      >
+                        <UserCheck size={15} />
+                        <div className="live-dropdown-item-text">
+                          <strong>Chấm chéo 1-1</strong>
+                          <span>Ghép cặp học sinh chấm bài cho nhau</span>
+                        </div>
+                        <span
+                          className={`live-dropdown-pill ${
+                            controls.peerGradingEnabled ? 'is-warning' : ''
+                          }`}
+                        >
+                          {controls.peerGradingEnabled ? 'Đang bật' : 'Tắt'}
+                        </span>
+                      </button>
+                    )}
+
+                  {hasAudio && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="live-dropdown-item"
+                      data-testid="btn-live-sync-audio"
+                      onClick={() => {
+                        onToggleSyncAudio();
+                        setOpenMenu(null);
+                      }}
+                    >
+                      <Volume2 size={15} />
+                      <div className="live-dropdown-item-text">
+                        <strong>Đồng bộ Audio</strong>
+                        <span>Play/Pause/Tua đồng loạt theo GV</span>
+                      </div>
+                      <span
+                        className={`live-dropdown-pill ${
+                          controls.syncAudio ? 'is-active' : ''
+                        }`}
+                      >
+                        {controls.syncAudio ? 'Đang bật' : 'Tắt'}
+                      </span>
+                    </button>
+                  )}
+
+                  {isStudentFullscreen && onToggleTimerWidget && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="live-dropdown-item"
+                      data-testid="btn-live-timer"
+                      onClick={() => {
+                        onToggleTimerWidget();
+                        setOpenMenu(null);
+                      }}
+                    >
+                      <Timer size={15} />
+                      <div className="live-dropdown-item-text">
+                        <strong>Đồng hồ lớp học</strong>
+                        <span>Bật/tắt đồng hồ đếm ngược / đếm xuôi</span>
+                      </div>
+                      <span
+                        className={`live-dropdown-pill ${
+                          controls.timer?.visible ? 'is-active' : ''
+                        }`}
+                      >
+                        {controls.timer?.visible ? 'Đang mở' : 'Ẩn'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
 
             {hasLocalUnsyncedAssets && (
               <button
@@ -381,7 +543,9 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
                 title="Gửi các trang đề / audio mới thay đổi cho cả lớp"
               >
                 <UploadCloud size={14} />
-                <span>{isSyncingAssets ? 'Đang gửi...' : 'Cập nhật đề lên lớp'}</span>
+                <span>
+                  {isSyncingAssets ? 'Đang gửi...' : 'Cập nhật đề lên lớp'}
+                </span>
               </button>
             )}
           </div>
@@ -463,28 +627,79 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
           </div>
         )}
 
-        <button
-          type="button"
-          className="live-chip-btn is-leave"
-          data-testid="btn-live-leave"
-          onClick={onLeaveRoom}
-          title="Rời phòng học Live (phòng vẫn giữ tạm 24 giờ để mở lại)"
-        >
-          <LogOut size={14} />
-          <span>Rời lớp</span>
-        </button>
+        {role === 'teacher' && onCloseAndDeleteRoom ? (
+          <div className="live-dropdown-wrap is-right" ref={exitMenuRef}>
+            <button
+              type="button"
+              className={`live-chip-btn is-leave ${
+                openMenu === 'exit' ? 'is-active' : ''
+              }`}
+              data-testid="btn-live-exit-menu"
+              onClick={() =>
+                setOpenMenu((prev) => (prev === 'exit' ? null : 'exit'))
+              }
+              disabled={isClosingRoom}
+              aria-expanded={openMenu === 'exit'}
+              title="Rời phòng tạm thời hoặc đóng & xóa vĩnh viễn lớp học"
+            >
+              <LogOut size={14} />
+              <span>{isClosingRoom ? 'Đang xóa...' : 'Rời / Đóng lớp'}</span>
+              <ChevronDown size={13} />
+            </button>
 
-        {role === 'teacher' && onCloseAndDeleteRoom && (
+            {openMenu === 'exit' && (
+              <div
+                className="live-dropdown-popover is-align-right"
+                data-testid="live-exit-popover"
+                role="menu"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="live-dropdown-item"
+                  data-testid="btn-live-leave"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    onLeaveRoom();
+                  }}
+                >
+                  <LogOut size={15} />
+                  <div className="live-dropdown-item-text">
+                    <strong>Rời lớp tạm thời</strong>
+                    <span>Phòng vẫn giữ 24 giờ để bạn vào lại sau</span>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="live-dropdown-item is-danger"
+                  data-testid="btn-live-delete-room"
+                  disabled={isClosingRoom}
+                  onClick={() => {
+                    setOpenMenu(null);
+                    onCloseAndDeleteRoom();
+                  }}
+                >
+                  <Trash2 size={15} />
+                  <div className="live-dropdown-item-text">
+                    <strong>Đóng &amp; xóa lớp học</strong>
+                    <span>Ngắt kết nối HS và xóa dữ liệu lớp ngay</span>
+                  </div>
+                </button>
+              </div>
+            )}
+          </div>
+        ) : (
           <button
             type="button"
-            className="live-chip-btn is-danger"
-            data-testid="btn-live-delete-room"
-            onClick={onCloseAndDeleteRoom}
-            disabled={isClosingRoom}
-            title="Đóng lớp học ngay và xóa toàn bộ dữ liệu lớp trên máy chủ"
+            className="live-chip-btn is-leave"
+            data-testid="btn-live-leave"
+            onClick={onLeaveRoom}
+            title="Rời phòng học Live (phòng vẫn giữ tạm 24 giờ để mở lại)"
           >
-            <Trash2 size={14} />
-            <span>{isClosingRoom ? 'Đang xóa...' : 'Đóng & xóa lớp học'}</span>
+            <LogOut size={14} />
+            <span>Rời lớp</span>
           </button>
         )}
       </div>
