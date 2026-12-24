@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   BookLock,
+  BookOpen,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -36,6 +37,10 @@ import {
   sanitizeAllowedToolsByStudent,
   sanitizeDrawingLockedByStudent,
 } from '../utils/toolScopeLogic';
+import {
+  resolveStudentPageNavMode,
+  type StudentPageNavMode,
+} from '../utils/pageScopeLogic';
 
 interface LiveClassroomBarProps {
   roomCode: string;
@@ -57,7 +62,7 @@ interface LiveClassroomBarProps {
   onToggleCollaborationMode: () => void;
   onToggleLockDrawing: () => void;
   onToggleStudentDrawingLock?: (studentId: string, locked: boolean) => void;
-  onTogglePageLock: () => void;
+  onSetPageNavMode: (mode: StudentPageNavMode) => void;
   onOpenPageScopeModal?: () => void;
   onOpenToolScopeModal?: (targetId?: string) => void;
   onOpenStudentManager?: () => void;
@@ -67,7 +72,6 @@ interface LiveClassroomBarProps {
   studentCompareWithPeer?: boolean;
   onSelectStudentViewedBoardKey?: (boardKey: string) => void;
   onToggleStudentCompareWithPeer?: () => void;
-  onToggleFollowTeacher: () => void;
   onToggleSyncAudio: () => void;
   onToggleSpotlight: (boardKey: string | null) => void;
   onToggleLaserMode: () => void;
@@ -103,7 +107,7 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
   onToggleCollaborationMode,
   onToggleLockDrawing,
   onToggleStudentDrawingLock,
-  onTogglePageLock,
+  onSetPageNavMode,
   onOpenPageScopeModal,
   onOpenToolScopeModal,
   onOpenStudentManager,
@@ -113,7 +117,6 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
   studentCompareWithPeer = false,
   onSelectStudentViewedBoardKey,
   onToggleStudentCompareWithPeer,
-  onToggleFollowTeacher,
   onToggleSyncAudio,
   onToggleSpotlight,
   onToggleLaserMode,
@@ -130,9 +133,10 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
 }) => {
   const [copied, setCopied] = useState(false);
   const [openMenu, setOpenMenu] = useState<
-    'permissions' | 'exit' | 'student-actions' | null
+    'page-nav' | 'permissions' | 'exit' | 'student-actions' | null
   >(null);
   const [studentActionAlignRight, setStudentActionAlignRight] = useState(false);
+  const pageNavMenuRef = useRef<HTMLDivElement | null>(null);
   const permissionsMenuRef = useRef<HTMLDivElement | null>(null);
   const exitMenuRef = useRef<HTMLDivElement | null>(null);
   const studentActionMenuRef = useRef<HTMLDivElement | null>(null);
@@ -146,6 +150,9 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
     const handlePointerDown = (e: PointerEvent) => {
       const target = e.target as Node | null;
       if (!target) return;
+      if (openMenu === 'page-nav' && pageNavMenuRef.current?.contains(target)) {
+        return;
+      }
       if (
         openMenu === 'permissions' &&
         permissionsMenuRef.current?.contains(target)
@@ -179,6 +186,7 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
   const students = participants.filter((p) => p.role === 'student');
   const onlineStudents = students.filter((p) => p.online);
   const hasMultipleStudents = students.length > 1;
+  const pageNavMode = resolveStudentPageNavMode(controls);
   const selfInfo = students.find((p) => p.id === selfParticipantId);
   const isSubmitted = Boolean(selfInfo?.submittedAt);
 
@@ -280,31 +288,121 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
               <span>{controls.drawingLocked ? 'Đang khóa vẽ' : 'Khóa vẽ'}</span>
             </button>
 
-            <button
-              type="button"
-              className={`live-chip-btn ${
-                controls.pageLock ? 'is-warning' : ''
-              }`}
-              data-testid="btn-live-page-lock"
-              onClick={onTogglePageLock}
-              title="Khóa không cho học sinh tự chuyển sang trang khác"
-            >
-              <BookLock size={14} />
-              <span>{controls.pageLock ? 'Đang khóa trang' : 'Khóa trang'}</span>
-            </button>
+            {/* Consolidated Student Page Navigation Mode Menu (Follow / Hold / Free) */}
+            <div className="live-dropdown-wrap" ref={pageNavMenuRef}>
+              <button
+                type="button"
+                className={`live-chip-btn ${
+                  pageNavMode === 'hold'
+                    ? 'is-warning'
+                    : pageNavMode === 'follow' || openMenu === 'page-nav'
+                      ? 'is-active'
+                      : ''
+                }`}
+                data-testid="btn-live-page-nav-menu"
+                onClick={() =>
+                  setOpenMenu((prev) => (prev === 'page-nav' ? null : 'page-nav'))
+                }
+                aria-expanded={openMenu === 'page-nav'}
+                title="Chọn chế độ chuyển trang cho học sinh (Theo trang GV, Khóa tại chỗ, hoặc Tự do)"
+              >
+                {pageNavMode === 'hold' ? (
+                  <BookLock size={14} />
+                ) : pageNavMode === 'follow' ? (
+                  <RefreshCw size={14} />
+                ) : (
+                  <BookOpen size={14} />
+                )}
+                <span>
+                  {pageNavMode === 'follow'
+                    ? 'Trang HS: Theo GV'
+                    : pageNavMode === 'hold'
+                      ? 'Trang HS: Khóa tại chỗ'
+                      : 'Trang HS: Tự do'}
+                </span>
+                <ChevronDown size={13} />
+              </button>
 
-            <button
-              type="button"
-              className={`live-chip-btn ${
-                controls.followTeacher ? 'is-active' : ''
-              }`}
-              data-testid="btn-live-follow"
-              onClick={onToggleFollowTeacher}
-              title="Học sinh tự động chuyển trang theo giáo viên"
-            >
-              <RefreshCw size={14} />
-              <span>Theo trang GV</span>
-            </button>
+              {openMenu === 'page-nav' && (
+                <div
+                  className="live-dropdown-popover"
+                  data-testid="live-page-nav-popover"
+                  role="menu"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="live-dropdown-item"
+                    data-testid="btn-live-follow"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      onSetPageNavMode('follow');
+                    }}
+                  >
+                    <RefreshCw size={15} />
+                    <div className="live-dropdown-item-text">
+                      <strong>Theo trang GV</strong>
+                      <span>
+                        HS tự nhảy và khóa theo đúng trang &amp; 1/2 trang của GV
+                      </span>
+                    </div>
+                    {pageNavMode === 'follow' && (
+                      <span className="live-dropdown-pill is-active">
+                        Đang bật
+                      </span>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="live-dropdown-item"
+                    data-testid="btn-live-page-lock"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      onSetPageNavMode('hold');
+                    }}
+                  >
+                    <BookLock size={15} />
+                    <div className="live-dropdown-item-text">
+                      <strong>Khóa tại chỗ</strong>
+                      <span>
+                        Giữ HS ở trang hiện tại; GV tự xem trang khác không kéo HS
+                      </span>
+                    </div>
+                    {pageNavMode === 'hold' && (
+                      <span className="live-dropdown-pill is-warning">
+                        Đang bật
+                      </span>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="live-dropdown-item"
+                    data-testid="btn-live-page-free"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      onSetPageNavMode('free');
+                    }}
+                  >
+                    <BookOpen size={15} />
+                    <div className="live-dropdown-item-text">
+                      <strong>Tự do</strong>
+                      <span>
+                        HS tự chuyển trang và bật/tắt 1 hoặc 2 trang thoải mái
+                      </span>
+                    </div>
+                    {pageNavMode === 'free' && (
+                      <span className="live-dropdown-pill is-active">
+                        Đang bật
+                      </span>
+                    )}
+                  </button>
+                </div>
+              )}
+            </div>
 
             <button
               type="button"
@@ -589,13 +687,22 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
                 <span>Giáo viên đang tạm khóa vẽ</span>
               </span>
             )}
-            {controls.pageLock && (
+            {pageNavMode === 'follow' && (
+              <span
+                className="live-status-pill is-info"
+                data-testid="student-page-follow-banner"
+              >
+                <RefreshCw size={13} />
+                <span>Đang theo trang GV</span>
+              </span>
+            )}
+            {pageNavMode === 'hold' && (
               <span
                 className="live-status-pill is-warning"
                 data-testid="student-page-locked-banner"
               >
                 <BookLock size={13} />
-                <span>Đang khóa chuyển trang</span>
+                <span>Đang khóa tại trang này</span>
               </span>
             )}
             {Array.isArray(controls.allowedPageIds) &&

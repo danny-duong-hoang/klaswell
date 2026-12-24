@@ -57,8 +57,10 @@ import {
 } from './hooks/useWorkHistory';
 import {
   filterVisiblePagesForRole,
+  getControlsPatchForPageNavMode,
   mapGlobalPageIndexToVisibleIndex,
   resolveStudentNavigationLocks,
+  resolveStudentPageNavMode,
 } from './utils/pageScopeLogic';
 import {
   getPeerDisplayLabel,
@@ -1022,6 +1024,7 @@ export const App: React.FC = () => {
 
   const { isPageLocked: isStudentPageLocked, isSplitViewLocked: isStudentSplitLocked } =
     resolveStudentNavigationLocks(liveSession?.role, liveControls);
+  const studentPageNavMode = resolveStudentPageNavMode(liveControls);
 
   const isIndividuallyDrawingLocked = Boolean(
     liveSession?.role === 'student' &&
@@ -3018,11 +3021,8 @@ export const App: React.FC = () => {
                 }
               : undefined
           }
-          onTogglePageLock={() =>
-            sendTeacherControls({ pageLock: !liveControls.pageLock })
-          }
-          onToggleFollowTeacher={() =>
-            sendTeacherControls({ followTeacher: !liveControls.followTeacher })
+          onSetPageNavMode={(mode) =>
+            sendTeacherControls(getControlsPatchForPageNavMode(mode))
           }
           onToggleSyncAudio={() =>
             sendTeacherControls({ syncAudio: !liveControls.syncAudio })
@@ -3210,6 +3210,11 @@ export const App: React.FC = () => {
             isStudentFullscreen={isStudentFullscreen}
             isPageLocked={isStudentPageLocked}
             isSplitViewLocked={isStudentSplitLocked}
+            pageLockedLabel={
+              studentPageNavMode === 'follow'
+                ? 'Theo trang GV'
+                : 'Đã khóa tại chỗ'
+            }
             pageHasWork={pageHasWork}
             onSelectActivePage={handleSelectActivePage}
             onSelectCompanionPage={handleSelectCompanionPage}

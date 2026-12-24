@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   buildPageRangeIds,
   filterVisiblePagesForRole,
+  getControlsPatchForPageNavMode,
   mapGlobalPageIndexToVisibleIndex,
   normalizeAllowedPageIds,
   resolveStudentNavigationLocks,
+  resolveStudentPageNavMode,
 } from '../utils/pageScopeLogic';
 
 const PAGES = [
@@ -71,7 +73,33 @@ describe('Student allowed page scope logic', () => {
     expect(mapGlobalPageIndexToVisibleIndex(PAGES, [], 1)).toBe(-1);
   });
 
-  it('locks student 1/2-page split-view toggle when followTeacher or pageLock is enabled', () => {
+  it('maps unified student page navigation modes cleanly and locks navigation on follow or hold', () => {
+    expect(
+      resolveStudentPageNavMode({ followTeacher: true, pageLock: true })
+    ).toBe('follow');
+    expect(
+      resolveStudentPageNavMode({ followTeacher: true, pageLock: false })
+    ).toBe('follow');
+    expect(
+      resolveStudentPageNavMode({ followTeacher: false, pageLock: true })
+    ).toBe('hold');
+    expect(
+      resolveStudentPageNavMode({ followTeacher: false, pageLock: false })
+    ).toBe('free');
+
+    expect(getControlsPatchForPageNavMode('follow')).toEqual({
+      followTeacher: true,
+      pageLock: true,
+    });
+    expect(getControlsPatchForPageNavMode('hold')).toEqual({
+      followTeacher: false,
+      pageLock: true,
+    });
+    expect(getControlsPatchForPageNavMode('free')).toEqual({
+      followTeacher: false,
+      pageLock: false,
+    });
+
     expect(
       resolveStudentNavigationLocks('teacher', {
         pageLock: true,
@@ -91,7 +119,7 @@ describe('Student allowed page scope logic', () => {
         pageLock: false,
         followTeacher: true,
       })
-    ).toEqual({ isPageLocked: false, isSplitViewLocked: true });
+    ).toEqual({ isPageLocked: true, isSplitViewLocked: true });
 
     expect(
       resolveStudentNavigationLocks('student', {

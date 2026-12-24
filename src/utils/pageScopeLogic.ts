@@ -63,11 +63,43 @@ export function mapGlobalPageIndexToVisibleIndex(
   return visiblePages.findIndex((p) => p.id === target.id);
 }
 
+export type StudentPageNavMode = 'free' | 'follow' | 'hold';
+
+/**
+ * Resolves the unified 3-way student page navigation mode from RoomControls:
+ * - `'follow'`: Follow Teacher & lock student navigation to teacher's view.
+ * - `'hold'`: Hold students at their current page while teacher browses freely.
+ * - `'free'`: Students freely navigate pages and toggle 1/2-page layout.
+ */
+export function resolveStudentPageNavMode(controls: {
+  followTeacher?: boolean;
+  pageLock?: boolean;
+}): StudentPageNavMode {
+  if (controls.followTeacher) return 'follow';
+  if (controls.pageLock) return 'hold';
+  return 'free';
+}
+
+/**
+ * Produces the `RoomControls` patch corresponding to a `StudentPageNavMode`.
+ */
+export function getControlsPatchForPageNavMode(mode: StudentPageNavMode): {
+  followTeacher: boolean;
+  pageLock: boolean;
+} {
+  if (mode === 'follow') {
+    return { followTeacher: true, pageLock: true };
+  }
+  if (mode === 'hold') {
+    return { followTeacher: false, pageLock: true };
+  }
+  return { followTeacher: false, pageLock: false };
+}
+
 /**
  * Resolves navigation & 1/2-page split-view lock flags for a participant.
- * - `pageLock` locks both page navigation and split-view changes.
- * - `followTeacher` locks 1/2-page split-view toggling & swapping so the student's
- *   page layout stays strictly aligned with the teacher's view.
+ * Both `'follow'` (`followTeacher`) and `'hold'` (`pageLock`) keep students
+ * locked to prevent drifting off the expected page or 1/2-page layout.
  */
 export function resolveStudentNavigationLocks(
   role: LiveRole | null | undefined,
@@ -76,9 +108,6 @@ export function resolveStudentNavigationLocks(
   if (role !== 'student') {
     return { isPageLocked: false, isSplitViewLocked: false };
   }
-  const isPageLocked = Boolean(controls.pageLock);
-  const isSplitViewLocked = Boolean(
-    controls.pageLock || controls.followTeacher
-  );
-  return { isPageLocked, isSplitViewLocked };
+  const locked = Boolean(controls.pageLock || controls.followTeacher);
+  return { isPageLocked: locked, isSplitViewLocked: locked };
 }

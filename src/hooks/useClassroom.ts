@@ -66,7 +66,7 @@ const DEFAULT_CONTROLS: RoomControls = {
   collaborationMode: 'individual',
   drawingLocked: false,
   drawingLockedByStudent: {},
-  pageLock: false,
+  pageLock: true,
   followTeacher: true,
   syncAudio: true,
   activeLeftIndex: 0,

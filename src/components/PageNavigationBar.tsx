@@ -35,6 +35,7 @@ interface PageNavigationBarProps {
   isStudentFullscreen: boolean;
   isPageLocked?: boolean;
   isSplitViewLocked?: boolean;
+  pageLockedLabel?: string;
   pageHasWork: (pageId: string) => boolean;
   onSelectActivePage: (index: number) => void;
   onSelectCompanionPage: (index: number) => void;
@@ -60,6 +61,7 @@ export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
   isStudentFullscreen,
   isPageLocked = false,
   isSplitViewLocked = false,
+  pageLockedLabel = 'Đã khóa chuyển trang',
   pageHasWork,
   onSelectActivePage,
   onSelectCompanionPage,
@@ -287,7 +289,7 @@ export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
           {isPageLocked && (
             <span className="page-locked-chip" data-testid="page-locked-badge">
               <Lock size={13} />
-              <span>Đã khóa chuyển trang</span>
+              <span>{pageLockedLabel}</span>
             </span>
           )}
         </div>
