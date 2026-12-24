@@ -6883,3 +6883,46 @@ textarea {
     white-space: nowrap;
   }
 }
+
+
+/* --- Password Show/Hide Eye Toggle --- */
+.password-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.admin-create-user-form .password-input-wrap {
+  flex: 1;
+  min-width: 170px;
+}
+
+.password-input-wrap .live-input.has-password-toggle {
+  width: 100%;
+  padding-right: 38px;
+}
+
+.password-toggle-btn {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: #64748b;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.password-toggle-btn:hover {
+  background: #e2e8f0;
+  color: #0f172a;
+}

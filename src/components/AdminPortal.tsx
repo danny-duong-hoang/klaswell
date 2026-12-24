@@ -50,6 +50,7 @@ import {
   verifyAdminPassword,
 } from '../utils/liveClient';
 import { ConfirmModal } from './ConfirmModal';
+import { PasswordInput } from './PasswordInput';
 
 type AdminSection = 'overview' | 'users' | 'rooms' | 'settings';
 
@@ -643,8 +644,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     className="dashboard-auth-form"
                     onSubmit={handleInitialSetup}
                   >
-                    <input
-                      type="password"
+                    <PasswordInput
                       className="live-input"
                       data-testid="input-admin-setup-password"
                       value={setupPasswordInput}
@@ -676,8 +676,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     và theo dõi toàn bộ các lớp học Live trên hệ thống.
                   </p>
                   <form className="dashboard-auth-form" onSubmit={handleLogin}>
-                    <input
-                      type="password"
+                    <PasswordInput
                       className="live-input"
                       data-testid="input-admin-password"
                       value={passwordInput}
@@ -1484,15 +1483,13 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                       className="admin-create-user-form"
                       onSubmit={handleChangePassword}
                     >
-                      <input
-                        type="password"
+                      <PasswordInput
                         className="live-input"
                         value={currentPwdForChange}
                         onChange={(e) => setCurrentPwdForChange(e.target.value)}
                         placeholder="Mật khẩu hiện tại (nếu đổi)"
                       />
-                      <input
-                        type="password"
+                      <PasswordInput
                         className="live-input"
                         value={newPwdForChange}
                         onChange={(e) => setNewPwdForChange(e.target.value)}

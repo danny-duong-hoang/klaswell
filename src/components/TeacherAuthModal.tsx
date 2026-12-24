@@ -27,6 +27,7 @@ import {
   registerTeacherAccount,
   updateOwnAccountProfile,
 } from '../utils/liveClient';
+import { PasswordInput } from './PasswordInput';
 
 interface TeacherAuthModalProps {
   isOpen: boolean;
@@ -327,8 +328,7 @@ export const TeacherAuthModal: React.FC<TeacherAuthModalProps> = ({
 
                 <label className="live-field">
                   <span>Mật khẩu</span>
-                  <input
-                    type="password"
+                  <PasswordInput
                     className="live-input"
                     data-testid="input-auth-password"
                     value={password}
@@ -401,8 +401,7 @@ export const TeacherAuthModal: React.FC<TeacherAuthModalProps> = ({
 
                 <label className="live-field">
                   <span>Mật khẩu (tối thiểu 6 ký tự)</span>
-                  <input
-                    type="password"
+                  <PasswordInput
                     className="live-input"
                     data-testid="input-auth-reg-password"
                     value={password}
@@ -533,8 +532,7 @@ export const TeacherAuthModal: React.FC<TeacherAuthModalProps> = ({
 
               <label className="live-field">
                 <span>Mật khẩu hiện tại</span>
-                <input
-                  type="password"
+                <PasswordInput
                   className="live-input"
                   value={currentPassword}
                   onChange={(e) => setCurrentPassword(e.target.value)}
@@ -545,8 +543,7 @@ export const TeacherAuthModal: React.FC<TeacherAuthModalProps> = ({
 
               <label className="live-field">
                 <span>Mật khẩu mới</span>
-                <input
-                  type="password"
+                <PasswordInput
                   className="live-input"
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
