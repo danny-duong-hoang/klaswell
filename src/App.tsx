@@ -2961,7 +2961,6 @@ export const App: React.FC = () => {
           hasLocalUnsyncedAssets={hasLocalUnsyncedAssets}
           isSyncingAssets={isSyncingAssets}
           hasAudio={Boolean(audio)}
-          silentStudentInspection={settings.silentStudentInspection}
           onSelectBoardKey={(nextKey) => {
             const wasInspectingPrivately =
               teacherViewedBoardKey !== 'teacher' &&
@@ -3215,6 +3214,13 @@ export const App: React.FC = () => {
             studentActivePage={studentActivePageInfo}
             teacherViewingMyBoard={teacherViewingMyBoardInfo}
             otherViewers={extraBoardViewers}
+            isSilentInspection={Boolean(
+              liveSession?.role === 'teacher' &&
+                settings.silentStudentInspection &&
+                activeBoardKey !== 'teacher' &&
+                activeBoardKey !== 'shared' &&
+                liveControls.spotlightBoardKey !== activeBoardKey
+            )}
             onJumpToGlobalPageIndex={(globalIdx) => {
               const visIdx = mapGlobalPageIndexToVisibleIndex(
                 pages,

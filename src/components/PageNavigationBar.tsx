@@ -45,6 +45,7 @@ interface PageNavigationBarProps {
   studentActivePage?: TargetStudentActivePageInfo | null;
   teacherViewingMyBoard?: TeacherViewingMyBoardInfo | null;
   otherViewers?: ViewPresenceItem[];
+  isSilentInspection?: boolean;
   onJumpToGlobalPageIndex?: (globalPageIndex: number) => void;
 }
 
@@ -68,6 +69,7 @@ export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
   studentActivePage = null,
   teacherViewingMyBoard = null,
   otherViewers = [],
+  isSilentInspection = false,
   onJumpToGlobalPageIndex,
 }) => {
   const [showViewersPopover, setShowViewersPopover] = useState(false);
@@ -92,7 +94,10 @@ export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
 
   const showTeacherControls = isTeacherModeOpen && !isStudentFullscreen;
   const hasPresencePills = Boolean(
-    studentActivePage || teacherViewingMyBoard || otherViewers.length > 0
+    isSilentInspection ||
+      studentActivePage ||
+      teacherViewingMyBoard ||
+      otherViewers.length > 0
   );
 
   // Hide bar if single page and no teacher controls or presence pills need to be shown
@@ -357,6 +362,17 @@ export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
       {/* Live Page Presence Pills (student active page, teacher watching, multi-viewers) */}
       {hasPresencePills && (
         <div className="page-presence-strip" data-testid="page-presence-strip">
+          {isSilentInspection && (
+            <span
+              className="silent-inspection-pill"
+              data-testid="silent-inspection-badge"
+              title="Chấm tự do (không kéo trang HS) — Bạn có thể tự do lật trang và chấm bài cho học sinh này mà không làm nhảy trang bên màn hình của học sinh"
+            >
+              <Eye size={12} />
+              <span>Chấm tự do</span>
+            </span>
+          )}
+
           {studentActivePage && (
             <button
               type="button"

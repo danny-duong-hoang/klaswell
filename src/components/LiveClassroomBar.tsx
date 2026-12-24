@@ -53,7 +53,6 @@ interface LiveClassroomBarProps {
   hasAudio: boolean;
   totalPagesCount: number;
   visiblePagesCount: number;
-  silentStudentInspection?: boolean;
   onSelectBoardKey: (boardKey: string) => void;
   onToggleCollaborationMode: () => void;
   onToggleLockDrawing: () => void;
@@ -100,7 +99,6 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
   hasAudio,
   totalPagesCount,
   visiblePagesCount,
-  silentStudentInspection = true,
   onSelectBoardKey,
   onToggleCollaborationMode,
   onToggleLockDrawing,
@@ -915,20 +913,6 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
               <span>Quản lý</span>
             </button>
           )}
-
-          {silentStudentInspection &&
-            activeBoardKey !== 'teacher' &&
-            activeBoardKey !== 'shared' &&
-            controls.spotlightBoardKey !== activeBoardKey && (
-              <span
-                className="silent-inspection-pill"
-                data-testid="silent-inspection-badge"
-                title="Bạn có thể tự do lật trang và chấm bài cho học sinh này mà không làm nhảy trang bên màn hình của học sinh"
-              >
-                <Eye size={12} />
-                <span>Chấm tự do (không kéo trang HS)</span>
-              </span>
-            )}
 
           <div className="live-roster-chips">
             <button
