@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   BookOpen,
   Check,
-  CheckCircle2,
   Clock,
   Copy,
   FileText,
@@ -51,6 +50,7 @@ import {
 } from '../utils/liveClient';
 import { ConfirmModal } from './ConfirmModal';
 import { PasswordInput } from './PasswordInput';
+import { pushToast } from '../utils/toastStore';
 
 type AdminSection = 'overview' | 'users' | 'rooms' | 'settings';
 
@@ -116,7 +116,6 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [noticeMessage, setNoticeMessage] = useState<string | null>(null);
 
   // Users filters & forms
   const [userSearch, setUserSearch] = useState('');
@@ -145,10 +144,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const [isDeletingRoom, setIsDeletingRoom] = useState(false);
 
   const showToast = useCallback((msg: string) => {
-    setNoticeMessage(msg);
-    window.setTimeout(() => {
-      setNoticeMessage((prev) => (prev === msg ? null : prev));
-    }, 3000);
+    pushToast({ message: msg, variant: 'success' });
   }, []);
 
   useEffect(() => {
@@ -612,13 +608,6 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
       {/* Main Content */}
       <main className="admin-portal-main">
-        {noticeMessage && (
-          <div className="dashboard-alert is-success" role="status">
-            <CheckCircle2 size={16} />
-            <span>{noticeMessage}</span>
-          </div>
-        )}
-
         {errorMessage && (
           <div className="dashboard-alert is-error" role="alert">
             <span>{errorMessage}</span>

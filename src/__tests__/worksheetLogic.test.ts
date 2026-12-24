@@ -28,6 +28,7 @@ describe('Listen, Colour & Write core logic', () => {
       shiftAxisLock: true,
       silentStudentInspection: true,
       showLiveCursors: true,
+      toastDurationSec: 3,
     });
   });
 

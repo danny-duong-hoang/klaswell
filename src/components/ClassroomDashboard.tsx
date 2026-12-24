@@ -26,6 +26,7 @@ import {
   removeTeacherTokenForRoom,
   requestOwnerRoomTeacherAccess,
 } from '../utils/liveClient';
+import { pushToast } from '../utils/toastStore';
 import { ConfirmModal } from './ConfirmModal';
 
 interface ClassroomDashboardProps {
@@ -80,7 +81,6 @@ export const ClassroomDashboard: React.FC<ClassroomDashboardProps> = ({
   const [myRooms, setMyRooms] = useState<DashboardRoomItem[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [noticeMessage, setNoticeMessage] = useState<string | null>(null);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
   const [serverNow, setServerNow] = useState<number>(() => Date.now());
 
@@ -96,10 +96,7 @@ export const ClassroomDashboard: React.FC<ClassroomDashboardProps> = ({
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
 
   const showToast = useCallback((msg: string) => {
-    setNoticeMessage(msg);
-    window.setTimeout(() => {
-      setNoticeMessage((prev) => (prev === msg ? null : prev));
-    }, 3000);
+    pushToast({ message: msg, variant: 'success' });
   }, []);
 
   const loadMyRooms = useCallback(async (silent = false) => {
@@ -379,13 +376,6 @@ export const ClassroomDashboard: React.FC<ClassroomDashboardProps> = ({
             </button>
           </div>
         </div>
-
-        {noticeMessage && (
-          <div className="dashboard-alert is-success" role="status">
-            <CheckCircle2 size={16} />
-            <span>{noticeMessage}</span>
-          </div>
-        )}
 
         {errorMessage && (
           <div className="dashboard-alert is-error" role="alert">

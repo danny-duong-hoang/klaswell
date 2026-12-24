@@ -377,6 +377,17 @@ export interface RemoteCursorItem {
   updatedAt: number;
 }
 
+export type ToastVariant = 'success' | 'info' | 'warning' | 'error';
+
+export interface ToastItem {
+  id: string;
+  message: string;
+  variant: ToastVariant;
+  /** 0 = keep open until user closes; > 0 = auto-dismiss after N seconds */
+  durationSec: number;
+  createdAt: number;
+}
+
 export interface AppSettings {
   /** Place colour palette and brush/text size controls in a vertical sidebar to maximize worksheet height */
   verticalPalette: boolean;
@@ -396,4 +407,6 @@ export interface AppSettings {
   silentStudentInspection: boolean;
   /** Show live remote cursors when multiple people view the same board/page */
   showLiveCursors: boolean;
+  /** Auto-dismiss delay (in seconds) for floating toast notifications (0 = manual close) */
+  toastDurationSec: number;
 }

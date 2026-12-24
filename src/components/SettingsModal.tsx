@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Bell,
   Columns2,
   Eye,
   Hand,
@@ -15,6 +16,7 @@ import {
 } from 'lucide-react';
 import { DEFAULT_APP_SETTINGS } from '../constants';
 import type { AppSettings } from '../types';
+import { TOAST_DURATION_OPTIONS } from '../utils/toastStore';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -280,6 +282,49 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               onChange={() => toggle('showLiveCursors')}
             />
           </label>
+
+          <div className="setting-row is-vertical-mobile">
+            <div className="setting-icon-box amber">
+              <Bell size={20} />
+            </div>
+            <div className="setting-info">
+              <span className="setting-label">
+                Thời gian tự ẩn thông báo nổi
+              </span>
+              <span className="setting-desc">
+                Thông báo góc dưới bên phải sẽ tự biến mất sau số giây đã chọn (rê chuột vào thông báo để tạm dừng).
+              </span>
+              <div
+                className="settings-duration-pills"
+                role="radiogroup"
+                aria-label="Thời gian tự ẩn thông báo"
+              >
+                {TOAST_DURATION_OPTIONS.map((opt) => {
+                  const isActive = settings.toastDurationSec === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={isActive}
+                      className={`settings-duration-pill ${
+                        isActive ? 'is-active' : ''
+                      }`}
+                      data-testid={`setting-toast-duration-${opt.value}`}
+                      onClick={() =>
+                        onUpdateSettings((prev) => ({
+                          ...prev,
+                          toastDurationSec: opt.value,
+                        }))
+                      }
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
         </div>
 
         <div className="settings-modal-footer">

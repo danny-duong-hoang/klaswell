@@ -33,6 +33,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { StudentToolbar } from './components/StudentToolbar';
 import { TeacherAuthModal } from './components/TeacherAuthModal';
 import { TeacherPanel } from './components/TeacherPanel';
+import { ToastViewport } from './components/ToastViewport';
 import { ToolScopeModal } from './components/ToolScopeModal';
 import { VerticalToolSidebar } from './components/VerticalToolSidebar';
 import { WorksheetStage, type SelectedEntity } from './components/WorksheetStage';
@@ -82,6 +83,11 @@ import {
   resolveRouteFromLocation,
   type AppRoute,
 } from './utils/routeLogic';
+import {
+  normalizeToastDurationSec,
+  pushToast,
+  setDefaultToastDurationSec,
+} from './utils/toastStore';
 import type {
   AppSettings,
   AudioAsset,
@@ -167,6 +173,10 @@ function loadSavedSettings(): AppSettings {
         typeof parsed.showLiveCursors === 'boolean'
           ? parsed.showLiveCursors
           : DEFAULT_APP_SETTINGS.showLiveCursors,
+      toastDurationSec:
+        parsed.toastDurationSec !== undefined
+          ? normalizeToastDurationSec(parsed.toastDurationSec)
+          : DEFAULT_APP_SETTINGS.toastDurationSec,
     };
   } catch {
     return { ...DEFAULT_APP_SETTINGS };
@@ -280,7 +290,6 @@ export const App: React.FC = () => {
   const [hasLocalUnsyncedAssets, setHasLocalUnsyncedAssets] =
     useState<boolean>(false);
   const [isSyncingAssets, setIsSyncingAssets] = useState<boolean>(false);
-  const [liveNotice, setLiveNotice] = useState<string | null>(null);
   const [localTimerState, setLocalTimerState] =
     useState<ClassroomTimerState>(DEFAULT_TIMER_STATE);
 
@@ -589,8 +598,10 @@ export const App: React.FC = () => {
         void applyRemoteRoomAssets(syncedRoom, true);
       }
       setPeerBoardsRevision((v) => v + 1);
-      setLiveNotice('Đã đồng bộ dữ liệu lớp học mới nhất.');
-      window.setTimeout(() => setLiveNotice(null), 2200);
+      pushToast({
+        message: 'Đã đồng bộ dữ liệu lớp học mới nhất.',
+        variant: 'success',
+      });
     },
     onRemoteBoardUpdate: ({ boardKey, pageId, snapshot }) => {
       if (boardKey !== activeBoardKeyRef.current) {
@@ -668,8 +679,7 @@ export const App: React.FC = () => {
       // Handled reactively via liveRoom?.audioPlayback prop on AudioPlayerBar
     },
     onActionRejected: (reason) => {
-      setLiveNotice(reason);
-      window.setTimeout(() => setLiveNotice(null), 2600);
+      pushToast({ message: reason, variant: 'warning' });
     },
     onRoomClosed: () => {
       connectedRoomCodeRef.current = null;
@@ -703,7 +713,13 @@ export const App: React.FC = () => {
     } catch {
       // Ignore storage errors
     }
+    setDefaultToastDurationSec(settings.toastDurationSec);
   }, [settings]);
+
+  useEffect(() => {
+    if (!liveError) return;
+    pushToast({ message: liveError, variant: 'error' });
+  }, [liveError]);
 
   useEffect(() => {
     if (!settings.spacebarPan) {
@@ -2235,8 +2251,10 @@ export const App: React.FC = () => {
         sendTeacherControls({ allowedPageIds: null });
       }
       setHasLocalUnsyncedAssets(false);
-      setLiveNotice('Đã cập nhật đề và audio mới lên lớp!');
-      window.setTimeout(() => setLiveNotice(null), 2400);
+      pushToast({
+        message: 'Đã cập nhật đề và audio mới lên lớp!',
+        variant: 'success',
+      });
     } catch (err) {
       setUploadError(
         err instanceof Error
@@ -2288,14 +2306,17 @@ export const App: React.FC = () => {
       removeTeacherTokenForRoom(liveSession.code);
       setShowCloseRoomModal(false);
       handleLeaveLiveRoom();
-      setLiveNotice('Đã đóng và xóa vĩnh viễn lớp học khỏi máy chủ.');
-      window.setTimeout(() => setLiveNotice(null), 3200);
+      pushToast({
+        message: 'Đã đóng và xóa vĩnh viễn lớp học khỏi máy chủ.',
+        variant: 'success',
+      });
     } catch (err) {
       setShowCloseRoomModal(false);
-      setLiveNotice(
-        err instanceof Error ? err.message : 'Không thể đóng lớp học lúc này.'
-      );
-      window.setTimeout(() => setLiveNotice(null), 3200);
+      pushToast({
+        message:
+          err instanceof Error ? err.message : 'Không thể đóng lớp học lúc này.',
+        variant: 'error',
+      });
     } finally {
       setIsClosingLiveRoom(false);
     }
@@ -2394,8 +2415,10 @@ export const App: React.FC = () => {
           ...(shouldAutoLock ? { drawingLocked: true } : {}),
         });
         if (shouldAutoLock) {
-          setLiveNotice('Hết giờ! Đã tự động khóa vẽ học sinh.');
-          window.setTimeout(() => setLiveNotice(null), 3200);
+          pushToast({
+            message: 'Hết giờ! Đã tự động khóa vẽ học sinh.',
+            variant: 'warning',
+          });
         }
       } else {
         setLocalTimerState(settledTimer);
@@ -2675,13 +2698,16 @@ export const App: React.FC = () => {
 
   if (isAdminView) {
     return (
-      <AdminPortal
-        currentRoomCode={liveSession?.code ?? null}
-        onNavigateWorkspace={() => navigateToRoute('workspace')}
-        onNavigateDashboard={() => navigateToRoute('dashboard')}
-        onEnterRoomAsTeacher={handleEnterRoomFromDashboard}
-        onCurrentRoomDeleted={() => handleLeaveLiveRoom()}
-      />
+      <>
+        <AdminPortal
+          currentRoomCode={liveSession?.code ?? null}
+          onNavigateWorkspace={() => navigateToRoute('workspace')}
+          onNavigateDashboard={() => navigateToRoute('dashboard')}
+          onEnterRoomAsTeacher={handleEnterRoomFromDashboard}
+          onCurrentRoomDeleted={() => handleLeaveLiveRoom()}
+        />
+        <ToastViewport />
+      </>
     );
   }
 
@@ -3014,12 +3040,6 @@ export const App: React.FC = () => {
             setFocusedSlot('left');
           }}
         />
-      )}
-
-      {(liveNotice || liveError) && (
-        <div className="live-toast-banner" role="status">
-          {liveNotice || liveError}
-        </div>
       )}
 
       {/* Main Content */}
@@ -3780,12 +3800,16 @@ export const App: React.FC = () => {
               );
             }
             setStudentPendingRemove(null);
-            setLiveNotice(`Đã xóa học sinh ${targetName} khỏi lớp.`);
-            window.setTimeout(() => setLiveNotice(null), 2400);
+            pushToast({
+              message: `Đã xóa học sinh ${targetName} khỏi lớp.`,
+              variant: 'success',
+            });
           }
         }}
         onCancel={() => setStudentPendingRemove(null)}
       />
+
+      <ToastViewport />
     </div>
   );
 };

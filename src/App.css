@@ -7082,3 +7082,191 @@ textarea {
   background: #fee2e2;
   border-color: #ef4444;
 }
+
+
+/* --- Modern Floating Toast Notifications (Bottom-Right) --- */
+.toast-viewport {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 160;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(360px, calc(100vw - 24px));
+  pointer-events: none;
+}
+
+.toast-card {
+  position: relative;
+  overflow: hidden;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 12px 13px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(10px);
+  border: 1.5px solid #cbd5e1;
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.14);
+  color: #0f172a;
+  font-size: 0.85rem;
+  font-weight: 600;
+  line-height: 1.35;
+  animation: toast-slide-in 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes toast-slide-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.toast-card-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.toast-card.is-success {
+  border-color: #86efac;
+}
+
+.toast-card.is-success .toast-card-icon {
+  color: #16a34a;
+}
+
+.toast-card.is-info {
+  border-color: #93c5fd;
+}
+
+.toast-card.is-info .toast-card-icon {
+  color: #2563eb;
+}
+
+.toast-card.is-warning {
+  border-color: #fcd34d;
+}
+
+.toast-card.is-warning .toast-card-icon {
+  color: #d97706;
+}
+
+.toast-card.is-error {
+  border-color: #fca5a5;
+}
+
+.toast-card.is-error .toast-card-icon {
+  color: #dc2626;
+}
+
+.toast-card-message {
+  flex: 1;
+  min-width: 0;
+}
+
+.toast-card-close {
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: #64748b;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  padding: 0;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.toast-card-close:hover {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+.toast-card-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  transform-origin: left center;
+  animation-name: toast-progress-shrink;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
+.toast-card.is-success .toast-card-progress {
+  background: #22c55e;
+}
+
+.toast-card.is-info .toast-card-progress {
+  background: #3b82f6;
+}
+
+.toast-card.is-warning .toast-card-progress {
+  background: #f59e0b;
+}
+
+.toast-card.is-error .toast-card-progress {
+  background: #ef4444;
+}
+
+@keyframes toast-progress-shrink {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.settings-duration-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.settings-duration-pill {
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1.5px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.settings-duration-pill:hover {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+
+.settings-duration-pill.is-active {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+}
+
+@media (max-width: 640px) {
+  .toast-viewport {
+    right: 12px;
+    left: 12px;
+    bottom: 12px;
+    width: auto;
+  }
+}
