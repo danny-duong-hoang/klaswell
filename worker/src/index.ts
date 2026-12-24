@@ -2933,109 +2933,146 @@ export class ClassroomRoom extends DurableObject<Env> {
       return;
     }
 
-    if (msgType === 'remove_student') {
+    if (msgType === 'remove_student' || msgType === 'remove_students') {
       if (attachment.role !== 'teacher') return;
-      const targetId =
-        typeof msg.studentId === 'string' ? msg.studentId.trim() : '';
-      if (!targetId || targetId === 'teacher') return;
+      const rawIds =
+        msgType === 'remove_student'
+          ? [typeof msg.studentId === 'string' ? msg.studentId : '']
+          : Array.isArray(msg.studentIds)
+            ? msg.studentIds.filter((id): id is string => typeof id === 'string')
+            : [];
+      this.removeStudentsByIds(meta, rawIds);
+      return;
+    }
+  }
 
+  private removeStudentsByIds(meta: RoomMetaRow, rawIds: string[]): void {
+    const targetIds = Array.from(
+      new Set(
+        rawIds
+          .map((id) => id.trim())
+          .filter((id) => id.length > 0 && id !== 'teacher')
+      )
+    );
+    if (targetIds.length === 0) return;
+
+    const removedIds: string[] = [];
+    for (const targetId of targetIds) {
       const existing = this.sql
         .exec<{ id: string }>(
           "SELECT id FROM participants WHERE id = ? AND role = 'student' LIMIT 1",
           targetId
         )
         .toArray()[0];
-      if (!existing) return;
+      if (!existing) continue;
 
       this.sql.exec(
         "DELETE FROM participants WHERE id = ? AND role = 'student'",
         targetId
       );
       this.sql.exec('DELETE FROM boards WHERE board_key = ?', targetId);
+      removedIds.push(targetId);
+    }
 
-      // Clean any room controls referencing the removed student
-      const currentControls = this.getControls(meta);
-      let controlsChanged = false;
-      const nextControls: RoomControls = { ...currentControls };
+    if (removedIds.length === 0) return;
+    const removedSet = new Set(removedIds);
 
-      if (nextControls.spotlightBoardKey === targetId) {
-        nextControls.spotlightBoardKey = null;
-        controlsChanged = true;
+    // Clean any room controls referencing the removed students
+    const currentControls = this.getControls(meta);
+    let controlsChanged = false;
+    const nextControls: RoomControls = { ...currentControls };
+
+    if (
+      nextControls.spotlightBoardKey &&
+      removedSet.has(nextControls.spotlightBoardKey)
+    ) {
+      nextControls.spotlightBoardKey = null;
+      controlsChanged = true;
+    }
+    if (nextControls.allowedToolsByStudent) {
+      const nextMap = { ...nextControls.allowedToolsByStudent };
+      let mapChanged = false;
+      for (const id of removedIds) {
+        if (id in nextMap) {
+          delete nextMap[id];
+          mapChanged = true;
+        }
       }
-      if (
-        nextControls.allowedToolsByStudent &&
-        targetId in nextControls.allowedToolsByStudent
-      ) {
-        const nextMap = { ...nextControls.allowedToolsByStudent };
-        delete nextMap[targetId];
+      if (mapChanged) {
         nextControls.allowedToolsByStudent = nextMap;
         controlsChanged = true;
       }
-      if (
-        nextControls.drawingLockedByStudent &&
-        targetId in nextControls.drawingLockedByStudent
-      ) {
-        const nextLockMap = { ...nextControls.drawingLockedByStudent };
-        delete nextLockMap[targetId];
+    }
+    if (nextControls.drawingLockedByStudent) {
+      const nextLockMap = { ...nextControls.drawingLockedByStudent };
+      let lockMapChanged = false;
+      for (const id of removedIds) {
+        if (id in nextLockMap) {
+          delete nextLockMap[id];
+          lockMapChanged = true;
+        }
+      }
+      if (lockMapChanged) {
         nextControls.drawingLockedByStudent = nextLockMap;
         controlsChanged = true;
       }
-      if (nextControls.peerGradingAssignments) {
-        const nextAssign: Record<string, string> = {};
-        let assignChanged = false;
-        for (const [rev, tgt] of Object.entries(
-          nextControls.peerGradingAssignments
-        )) {
-          if (rev === targetId || tgt === targetId) {
-            assignChanged = true;
-          } else {
-            nextAssign[rev] = tgt;
-          }
-        }
-        if (assignChanged) {
-          nextControls.peerGradingAssignments = nextAssign;
-          controlsChanged = true;
-        }
-      }
-
-      if (controlsChanged) {
-        this.sql.exec(
-          'UPDATE room_meta SET controls_json = ? WHERE id = 1',
-          JSON.stringify(nextControls)
-        );
-        this.broadcastAll({
-          type: 'controls_updated',
-          controls: nextControls,
-          serverTime: Date.now(),
-        });
-      }
-
-      // Disconnect any active WebSocket belonging to the removed student
-      for (const peer of this.ctx.getWebSockets()) {
-        const peerAtt = peer.deserializeAttachment() as SocketAttachment | null;
-        if (!peerAtt || peerAtt.participantId !== targetId) continue;
-        try {
-          peer.send(
-            JSON.stringify({
-              type: 'removed_from_room',
-              reason: 'Giáo viên đã xóa bạn khỏi lớp học.',
-            })
-          );
-        } catch {
-          // Ignore send failure
-        }
-        try {
-          peer.close(1000, 'Removed by teacher');
-        } catch {
-          // Already closed
-        }
-      }
-
-      this.lastCursorAtByParticipant.delete(targetId);
-      this.broadcastPresence();
-      this.broadcastViewPresence();
-      return;
     }
+    if (nextControls.peerGradingAssignments) {
+      const nextAssign: Record<string, string> = {};
+      let assignChanged = false;
+      for (const [rev, tgt] of Object.entries(
+        nextControls.peerGradingAssignments
+      )) {
+        if (removedSet.has(rev) || removedSet.has(tgt)) {
+          assignChanged = true;
+        } else {
+          nextAssign[rev] = tgt;
+        }
+      }
+      if (assignChanged) {
+        nextControls.peerGradingAssignments = nextAssign;
+        controlsChanged = true;
+      }
+    }
+
+    if (controlsChanged) {
+      this.sql.exec(
+        'UPDATE room_meta SET controls_json = ? WHERE id = 1',
+        JSON.stringify(nextControls)
+      );
+      this.broadcastAll({
+        type: 'controls_updated',
+        controls: nextControls,
+        serverTime: Date.now(),
+      });
+    }
+
+    // Disconnect any active WebSocket belonging to the removed students
+    for (const peer of this.ctx.getWebSockets()) {
+      const peerAtt = peer.deserializeAttachment() as SocketAttachment | null;
+      if (!peerAtt || !removedSet.has(peerAtt.participantId)) continue;
+      try {
+        peer.send(
+          JSON.stringify({
+            type: 'removed_from_room',
+            reason: 'Giáo viên đã xóa bạn khỏi lớp học.',
+          })
+        );
+      } catch {
+        // Ignore send failure
+      }
+      try {
+        peer.close(1000, 'Removed by teacher');
+      } catch {
+        // Already closed
+      }
+    }
+
+    for (const id of removedIds) {
+      this.lastCursorAtByParticipant.delete(id);
+    }
+    this.broadcastPresence();
+    this.broadcastViewPresence();
   }
 
   async webSocketClose(ws: WebSocket): Promise<void> {

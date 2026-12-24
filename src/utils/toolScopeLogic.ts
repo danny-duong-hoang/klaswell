@@ -114,6 +114,50 @@ export function isStudentDrawingLocked(
   return Boolean(controls.drawingLockedByStudent?.[studentId]);
 }
 
+/**
+ * Updates per-student drawing lock map for one or more students in a single patch.
+ */
+export function applyBatchDrawingLock(
+  currentMap: Record<string, boolean> | undefined,
+  studentIds: string[],
+  locked: boolean
+): Record<string, boolean> {
+  const next = sanitizeDrawingLockedByStudent(currentMap);
+  for (const rawId of studentIds) {
+    const id = rawId.trim();
+    if (!id) continue;
+    if (locked) {
+      next[id] = true;
+    } else {
+      delete next[id];
+    }
+  }
+  return next;
+}
+
+/**
+ * Updates per-student tool overrides for one or more students at once.
+ * Passing `null` (or all tools) removes custom overrides so they follow the class setting.
+ */
+export function applyBatchAllowedTools(
+  currentMap: Record<string, ToolType[]> | undefined,
+  studentIds: string[],
+  toolsOrReset: ToolType[] | null
+): Record<string, ToolType[]> {
+  const next = sanitizeAllowedToolsByStudent(currentMap);
+  const normalized = normalizeAllowedTools(toolsOrReset);
+  for (const rawId of studentIds) {
+    const id = rawId.trim();
+    if (!id) continue;
+    if (normalized && normalized.length > 0) {
+      next[id] = normalized;
+    } else {
+      delete next[id];
+    }
+  }
+  return next;
+}
+
 export interface RestrictedToolbarActions {
   hideHistoryActions: boolean;
   hideClearAll: boolean;

@@ -689,6 +689,20 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
     [sendMessage]
   );
 
+  const removeStudents = useCallback(
+    (studentIds: string[]) => {
+      const cleaned = Array.from(
+        new Set(studentIds.map((id) => id.trim()).filter(Boolean))
+      );
+      if (cleaned.length === 0) return;
+      sendMessage({
+        type: 'remove_students',
+        studentIds: cleaned,
+      });
+    },
+    [sendMessage]
+  );
+
   const getCachedBoard = useCallback(
     (boardKey: string): Record<string, WorkSnapshot> => {
       return boardsByKeyRef.current[boardKey] ?? {};
@@ -717,6 +731,7 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
     sendCursorMove,
     requestSync,
     removeStudent,
+    removeStudents,
     subscribeCursors,
     getCursorsSnapshot,
     getCachedBoard,

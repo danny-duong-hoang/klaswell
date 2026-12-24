@@ -30,6 +30,7 @@ import { PeerViewModal } from './components/PeerViewModal';
 import { ReadingPageModal } from './components/ReadingPageModal';
 import { ReadingTextStage } from './components/ReadingTextStage';
 import { SettingsModal } from './components/SettingsModal';
+import { StudentManagerModal } from './components/StudentManagerModal';
 import { StudentToolbar } from './components/StudentToolbar';
 import { TeacherAuthModal } from './components/TeacherAuthModal';
 import { TeacherPanel } from './components/TeacherPanel';
@@ -63,10 +64,11 @@ import {
   getStudentPeerAccess,
 } from './utils/peerClassroomLogic';
 import {
+  applyBatchAllowedTools,
+  applyBatchDrawingLock,
   pickFallbackTool,
   resolveEffectiveToolScope,
   resolveRestrictedToolbarActions,
-  sanitizeDrawingLockedByStudent,
 } from './utils/toolScopeLogic';
 import { DEFAULT_TIMER_STATE, toggleTimerRunning } from './utils/timerLogic';
 import {
@@ -259,6 +261,8 @@ export const App: React.FC = () => {
   const [showLiveModal, setShowLiveModal] = useState<boolean>(false);
   const [showPageScopeModal, setShowPageScopeModal] = useState<boolean>(false);
   const [showToolScopeModal, setShowToolScopeModal] = useState<boolean>(false);
+  const [showStudentManagerModal, setShowStudentManagerModal] =
+    useState<boolean>(false);
   const [toolScopeInitialTargetId, setToolScopeInitialTargetId] =
     useState<string>('class');
   const [showPeerViewModal, setShowPeerViewModal] = useState<boolean>(false);
@@ -470,6 +474,7 @@ export const App: React.FC = () => {
     sendCursorMove,
     requestSync,
     removeStudent,
+    removeStudents,
     subscribeCursors,
     getCursorsSnapshot,
     getCachedBoard,
@@ -2999,14 +3004,11 @@ export const App: React.FC = () => {
           onToggleStudentDrawingLock={
             liveSession.role === 'teacher'
               ? (studentId, locked) => {
-                  const nextMap = sanitizeDrawingLockedByStudent(
-                    liveControls.drawingLockedByStudent
+                  const nextMap = applyBatchDrawingLock(
+                    liveControls.drawingLockedByStudent,
+                    [studentId],
+                    locked
                   );
-                  if (locked) {
-                    nextMap[studentId] = true;
-                  } else {
-                    delete nextMap[studentId];
-                  }
                   sendTeacherControls({ drawingLockedByStudent: nextMap });
                 }
               : undefined
@@ -3076,6 +3078,11 @@ export const App: React.FC = () => {
                   setToolScopeInitialTargetId(targetId);
                   setShowToolScopeModal(true);
                 }
+              : undefined
+          }
+          onOpenStudentManager={
+            liveSession.role === 'teacher'
+              ? () => setShowStudentManagerModal(true)
               : undefined
           }
           onOpenPeerViewModal={
@@ -3694,6 +3701,59 @@ export const App: React.FC = () => {
         drawingLockedByStudent={liveControls.drawingLockedByStudent}
         onSaveToolScope={(patch) => sendTeacherControls(patch)}
         onClose={() => setShowToolScopeModal(false)}
+      />
+
+      {/* Batch Student Manager Modal */}
+      <StudentManagerModal
+        isOpen={showStudentManagerModal}
+        students={studentParticipantsOnly}
+        activeBoardKey={teacherViewedBoardKey}
+        spotlightBoardKey={liveControls.spotlightBoardKey}
+        drawingLockedByStudent={liveControls.drawingLockedByStudent}
+        allowedToolsByStudent={liveControls.allowedToolsByStudent}
+        onSelectStudentBoard={(studentId) => setTeacherViewedBoardKey(studentId)}
+        onBatchLockStudents={(studentIds, locked) => {
+          const nextMap = applyBatchDrawingLock(
+            liveControls.drawingLockedByStudent,
+            studentIds,
+            locked
+          );
+          sendTeacherControls({ drawingLockedByStudent: nextMap });
+          pushToast({
+            message: locked
+              ? `Đã khóa vẽ cho ${studentIds.length} học sinh.`
+              : `Đã mở khóa vẽ cho ${studentIds.length} học sinh.`,
+            variant: 'success',
+          });
+        }}
+        onBatchSetAllowedTools={(studentIds, toolsOrReset) => {
+          const nextMap = applyBatchAllowedTools(
+            liveControls.allowedToolsByStudent,
+            studentIds,
+            toolsOrReset
+          );
+          sendTeacherControls({ allowedToolsByStudent: nextMap });
+          pushToast({
+            message:
+              toolsOrReset === null
+                ? `Đã đưa ${studentIds.length} học sinh về công cụ mặc định của lớp.`
+                : `Đã cập nhật bộ công cụ riêng cho ${studentIds.length} học sinh.`,
+            variant: 'success',
+          });
+        }}
+        onBatchRemoveStudents={(studentIds) => {
+          removeStudents(studentIds);
+          if (studentIds.includes(teacherViewedBoardKey)) {
+            setTeacherViewedBoardKey(
+              liveControls.collaborationMode === 'shared' ? 'shared' : 'teacher'
+            );
+          }
+          pushToast({
+            message: `Đã xóa ${studentIds.length} học sinh khỏi lớp.`,
+            variant: 'success',
+          });
+        }}
+        onClose={() => setShowStudentManagerModal(false)}
       />
 
       {/* Peer View & Comparison Settings Modal */}

@@ -9,8 +9,10 @@ import {
   Eye,
   EyeOff,
   Layers,
+  ListChecks,
   Lock,
   LogOut,
+  MoreVertical,
   MousePointerClick,
   RefreshCw,
   Send,
@@ -59,6 +61,7 @@ interface LiveClassroomBarProps {
   onTogglePageLock: () => void;
   onOpenPageScopeModal?: () => void;
   onOpenToolScopeModal?: (targetId?: string) => void;
+  onOpenStudentManager?: () => void;
   onOpenPeerViewModal?: () => void;
   onOpenPeerGradingModal?: () => void;
   studentViewedBoardKey?: string;
@@ -105,6 +108,7 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
   onTogglePageLock,
   onOpenPageScopeModal,
   onOpenToolScopeModal,
+  onOpenStudentManager,
   onOpenPeerViewModal,
   onOpenPeerGradingModal,
   studentViewedBoardKey = 'self',
@@ -127,9 +131,17 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
   isStudentFullscreen = false,
 }) => {
   const [copied, setCopied] = useState(false);
-  const [openMenu, setOpenMenu] = useState<'permissions' | 'exit' | null>(null);
+  const [openMenu, setOpenMenu] = useState<
+    'permissions' | 'exit' | 'student-actions' | null
+  >(null);
+  const [studentActionAlignRight, setStudentActionAlignRight] = useState(false);
   const permissionsMenuRef = useRef<HTMLDivElement | null>(null);
   const exitMenuRef = useRef<HTMLDivElement | null>(null);
+  const studentActionMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setOpenMenu((prev) => (prev === 'student-actions' ? null : prev));
+  }, [activeBoardKey]);
 
   useEffect(() => {
     if (!openMenu) return;
@@ -143,6 +155,12 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
         return;
       }
       if (openMenu === 'exit' && exitMenuRef.current?.contains(target)) {
+        return;
+      }
+      if (
+        openMenu === 'student-actions' &&
+        studentActionMenuRef.current?.contains(target)
+      ) {
         return;
       }
       setOpenMenu(null);
@@ -882,6 +900,22 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
             Học sinh ({onlineStudents.length}/{students.length} online):
           </span>
 
+          {students.length > 0 && onOpenStudentManager && (
+            <button
+              type="button"
+              className="roster-manage-btn"
+              data-testid="btn-open-student-manager"
+              onClick={() => {
+                setOpenMenu(null);
+                onOpenStudentManager();
+              }}
+              title="Mở bảng quản lý danh sách & thao tác hàng loạt cho nhiều học sinh"
+            >
+              <ListChecks size={13} />
+              <span>Quản lý</span>
+            </button>
+          )}
+
           {silentStudentInspection &&
             activeBoardKey !== 'teacher' &&
             activeBoardKey !== 'shared' &&
@@ -979,81 +1013,179 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
                       )}
                     </button>
 
-                    {isViewing && onToggleStudentDrawingLock && (
-                      <button
-                        type="button"
-                        className={`roster-spotlight-btn ${
-                          isIndividuallyLocked ? 'is-warning' : ''
-                        }`}
-                        data-testid={`btn-student-lock-${st.id}`}
-                        onClick={() =>
-                          onToggleStudentDrawingLock(
-                            st.id,
-                            !isIndividuallyLocked
-                          )
-                        }
-                        title={
-                          isIndividuallyLocked
-                            ? `Mở khóa vẽ cho ${st.name}`
-                            : `Khóa vẽ riêng ${st.name}`
-                        }
+                    {isViewing && (
+                      <div
+                        className="live-dropdown-wrap"
+                        ref={studentActionMenuRef}
                       >
-                        {isIndividuallyLocked ? (
-                          <Unlock size={12} />
-                        ) : (
-                          <Lock size={12} />
+                        <button
+                          type="button"
+                          className={`roster-action-trigger-btn ${
+                            openMenu === 'student-actions' ? 'is-active' : ''
+                          }`}
+                          data-testid={`btn-student-actions-${st.id}`}
+                          aria-expanded={openMenu === 'student-actions'}
+                          title={`Thao tác nhanh cho ${st.name}`}
+                          onClick={(e) => {
+                            const rect =
+                              e.currentTarget.getBoundingClientRect();
+                            setStudentActionAlignRight(
+                              typeof window !== 'undefined' &&
+                                rect.left > window.innerWidth - 320
+                            );
+                            setOpenMenu((prev) =>
+                              prev === 'student-actions'
+                                ? null
+                                : 'student-actions'
+                            );
+                          }}
+                        >
+                          <MoreVertical size={13} />
+                        </button>
+
+                        {openMenu === 'student-actions' && (
+                          <div
+                            className={`live-dropdown-popover roster-actions-popover ${
+                              studentActionAlignRight ? 'is-align-right' : ''
+                            }`}
+                            data-testid={`student-actions-popover-${st.id}`}
+                            role="menu"
+                          >
+                            {onToggleStudentDrawingLock && (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="live-dropdown-item"
+                                data-testid={`btn-student-lock-${st.id}`}
+                                onClick={() => {
+                                  setOpenMenu(null);
+                                  onToggleStudentDrawingLock(
+                                    st.id,
+                                    !isIndividuallyLocked
+                                  );
+                                }}
+                              >
+                                {isIndividuallyLocked ? (
+                                  <Unlock size={15} />
+                                ) : (
+                                  <Lock size={15} />
+                                )}
+                                <div className="live-dropdown-item-text">
+                                  <strong>
+                                    {isIndividuallyLocked
+                                      ? 'Mở khóa vẽ'
+                                      : 'Khóa vẽ riêng'}
+                                  </strong>
+                                  <span>
+                                    {isIndividuallyLocked
+                                      ? `${st.name} đang bị khóa thao tác vẽ`
+                                      : `Tạm khóa vẽ chỉ mình ${st.name}`}
+                                  </span>
+                                </div>
+                                <span
+                                  className={`live-dropdown-pill ${
+                                    isIndividuallyLocked ? 'is-warning' : ''
+                                  }`}
+                                >
+                                  {isIndividuallyLocked ? 'Đang khóa' : 'Đang mở'}
+                                </span>
+                              </button>
+                            )}
+
+                            {onOpenToolScopeModal && (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="live-dropdown-item"
+                                data-testid={`btn-student-tools-${st.id}`}
+                                onClick={() => {
+                                  setOpenMenu(null);
+                                  onOpenToolScopeModal(st.id);
+                                }}
+                              >
+                                <Wrench size={15} />
+                                <div className="live-dropdown-item-text">
+                                  <strong>Công cụ riêng</strong>
+                                  <span>
+                                    Giới hạn hoặc mở khóa công cụ cho {st.name}
+                                  </span>
+                                </div>
+                                <span
+                                  className={`live-dropdown-pill ${
+                                    studentCustomTools ? 'is-active' : ''
+                                  }`}
+                                >
+                                  {studentCustomTools
+                                    ? `${studentCustomTools.length}/${ALL_WORKSHEET_TOOLS.length}`
+                                    : 'Theo lớp'}
+                                </span>
+                              </button>
+                            )}
+
+                            {controls.collaborationMode === 'individual' && (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="live-dropdown-item"
+                                data-testid="btn-toggle-spotlight"
+                                onClick={() => {
+                                  setOpenMenu(null);
+                                  onToggleSpotlight(
+                                    isSpotlighted ? null : st.id
+                                  );
+                                }}
+                              >
+                                {isSpotlighted ? (
+                                  <EyeOff size={15} />
+                                ) : (
+                                  <Eye size={15} />
+                                )}
+                                <div className="live-dropdown-item-text">
+                                  <strong>
+                                    {isSpotlighted
+                                      ? 'Dừng chiếu lên lớp'
+                                      : 'Chiếu bài lên lớp'}
+                                  </strong>
+                                  <span>
+                                    {isSpotlighted
+                                      ? 'Tắt chia sẻ màn hình bài này'
+                                      : 'Cho cả lớp xem bài của bạn này'}
+                                  </span>
+                                </div>
+                                {isSpotlighted && (
+                                  <span className="live-dropdown-pill is-warning">
+                                    Đang chiếu
+                                  </span>
+                                )}
+                              </button>
+                            )}
+
+                            {onRequestRemoveStudent && (
+                              <>
+                                <div className="live-dropdown-divider" />
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  className="live-dropdown-item is-danger"
+                                  data-testid={`btn-remove-student-${st.id}`}
+                                  onClick={() => {
+                                    setOpenMenu(null);
+                                    onRequestRemoveStudent(st);
+                                  }}
+                                >
+                                  <UserMinus size={15} />
+                                  <div className="live-dropdown-item-text">
+                                    <strong>Xóa khỏi lớp</strong>
+                                    <span>
+                                      Ngắt kết nối và xóa bài của {st.name}
+                                    </span>
+                                  </div>
+                                </button>
+                              </>
+                            )}
+                          </div>
                         )}
-                        <span>{isIndividuallyLocked ? 'Mở vẽ' : 'Khóa vẽ'}</span>
-                      </button>
-                    )}
-
-                    {isViewing && onOpenToolScopeModal && (
-                      <button
-                        type="button"
-                        className={`roster-spotlight-btn ${
-                          studentCustomTools ? 'is-active' : ''
-                        }`}
-                        data-testid={`btn-student-tools-${st.id}`}
-                        onClick={() => onOpenToolScopeModal(st.id)}
-                        title={`Cấp công cụ riêng cho ${st.name}`}
-                      >
-                        <Wrench size={12} />
-                        <span>Công cụ</span>
-                      </button>
-                    )}
-
-                    {isViewing && controls.collaborationMode === 'individual' && (
-                      <button
-                        type="button"
-                        className={`roster-spotlight-btn ${
-                          isSpotlighted ? 'is-active' : ''
-                        }`}
-                        data-testid="btn-toggle-spotlight"
-                        onClick={() =>
-                          onToggleSpotlight(isSpotlighted ? null : st.id)
-                        }
-                        title={
-                          isSpotlighted
-                            ? 'Dừng chiếu bài này cho cả lớp'
-                            : 'Chiếu bài học sinh này cho cả lớp xem'
-                        }
-                      >
-                        {isSpotlighted ? <EyeOff size={13} /> : <Eye size={13} />}
-                        <span>{isSpotlighted ? 'Tắt chiếu' : 'Chiếu lớp'}</span>
-                      </button>
-                    )}
-
-                    {isViewing && onRequestRemoveStudent && (
-                      <button
-                        type="button"
-                        className="roster-spotlight-btn is-danger"
-                        data-testid={`btn-remove-student-${st.id}`}
-                        onClick={() => onRequestRemoveStudent(st)}
-                        title={`Xóa ${st.name} khỏi lớp học này`}
-                      >
-                        <UserMinus size={13} />
-                        <span>Xóa HS</span>
-                      </button>
+                      </div>
                     )}
                   </div>
                 );

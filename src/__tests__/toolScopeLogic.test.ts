@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   ALL_WORKSHEET_TOOLS,
+  applyBatchAllowedTools,
+  applyBatchDrawingLock,
   isStudentDrawingLocked,
   normalizeAllowedTools,
   pickFallbackTool,
@@ -235,5 +237,29 @@ describe('Live classroom student tool permissions logic', () => {
         peerHideClearAll: true,
       })
     ).toEqual({ hideHistoryActions: false, hideClearAll: true });
+  });
+
+  it('applies batch drawing locks and batch tool scopes without touching unselected students', () => {
+    const locked = applyBatchDrawingLock({ s3: true }, ['s1', 's2'], true);
+    expect(locked).toEqual({ s1: true, s2: true, s3: true });
+
+    const unlocked = applyBatchDrawingLock(locked, ['s2', 's3'], false);
+    expect(unlocked).toEqual({ s1: true });
+
+    const updatedTools = applyBatchAllowedTools(
+      { s3: ['text'] },
+      ['s1', 's2'],
+      ['line', 'tick']
+    );
+    expect(updatedTools).toEqual({
+      s1: ['line', 'tick'],
+      s2: ['line', 'tick'],
+      s3: ['text'],
+    });
+
+    const resetTools = applyBatchAllowedTools(updatedTools, ['s1', 's3'], null);
+    expect(resetTools).toEqual({
+      s2: ['line', 'tick'],
+    });
   });
 });
