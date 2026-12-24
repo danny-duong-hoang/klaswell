@@ -117,6 +117,7 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
   const cursorExpiryTimerRef = useRef<number | null>(null);
   const manualDisconnectRef = useRef<boolean>(false);
   const lastViewStateSentRef = useRef<string | null>(null);
+  const lastStudentPageSentRef = useRef<number | null>(null);
 
   // External store for remote cursors so high-frequency pointer moves never re-render App or Canvas stages
   const cursorsMapRef = useRef<Record<string, RemoteCursorItem>>({});
@@ -203,6 +204,7 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
     }
     boardsByKeyRef.current = {};
     lastViewStateSentRef.current = null;
+    lastStudentPageSentRef.current = null;
     resetCursors();
     setSession(null);
     setRoom(null);
@@ -274,6 +276,7 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
             (msg.boards as Record<string, Record<string, WorkSnapshot>>) ?? {};
           boardsByKeyRef.current = nextBoards;
           lastViewStateSentRef.current = null;
+          lastStudentPageSentRef.current = null;
           resetCursors();
           setRoom(nextRoom);
           setParticipants(nextParticipants);
@@ -622,6 +625,29 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
 
   const sendStudentStatus = useCallback(
     (patch: { currentPageIndex?: number; submitted?: boolean }) => {
+      if (
+        patch.submitted === undefined &&
+        typeof patch.currentPageIndex === 'number'
+      ) {
+        const normalizedPage = Math.max(0, Math.floor(patch.currentPageIndex));
+        if (lastStudentPageSentRef.current === normalizedPage) return;
+        const ws = wsRef.current;
+        if (!ws || ws.readyState !== WebSocket.OPEN) return;
+        lastStudentPageSentRef.current = normalizedPage;
+        ws.send(
+          JSON.stringify({
+            type: 'student_status',
+            currentPageIndex: normalizedPage,
+          })
+        );
+        return;
+      }
+      if (typeof patch.currentPageIndex === 'number') {
+        lastStudentPageSentRef.current = Math.max(
+          0,
+          Math.floor(patch.currentPageIndex)
+        );
+      }
       sendMessage({
         type: 'student_status',
         ...patch,

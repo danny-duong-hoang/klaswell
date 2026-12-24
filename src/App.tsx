@@ -909,7 +909,7 @@ export const App: React.FC = () => {
       liveControls.activeRightIndex
     );
 
-    if (mappedLeft >= 0) {
+    if (mappedLeft >= 0 && leftPageIndex !== mappedLeft) {
       setLeftPageIndex(mappedLeft);
     }
     const desiredSplitView = Boolean(
@@ -918,7 +918,7 @@ export const App: React.FC = () => {
         mappedLeft >= 0 &&
         mappedRight >= 0
     );
-    if (desiredSplitView) {
+    if (desiredSplitView && rightPageIndex !== mappedRight) {
       setRightPageIndex(mappedRight);
     }
     if (isSplitView !== desiredSplitView) {
@@ -1423,9 +1423,10 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  // Ensure activeTool matches focused page's Engine Preset unless All Tools override is on
+  // Ensure activeTool matches focused page's Engine Preset unless All Tools override or Live tool scope is active
   useEffect(() => {
     if (!focusedPage) return;
+    if (toolScopeResolution.effectiveTools) return;
     const preset = ENGINE_PRESETS[focusedPage.enginePreset] ?? ENGINE_PRESETS.all;
     if (
       focusedPage.enginePreset !== 'all' &&
@@ -1434,7 +1435,12 @@ export const App: React.FC = () => {
     ) {
       setActiveTool(preset.defaultTool);
     }
-  }, [focusedPage, showAllToolsOverride, activeTool]);
+  }, [
+    focusedPage,
+    showAllToolsOverride,
+    activeTool,
+    toolScopeResolution.effectiveTools,
+  ]);
 
   const clearSelectionAndFlush = useCallback(() => {
     if (focusedPage && editingTextId) {

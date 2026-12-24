@@ -407,14 +407,16 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
     }
   }, [pinDraft, pinNotes]);
 
+  // Subtract 44px (36px viewport padding + 8px subpixel/DPI safety margin) and floor
+  // display dimensions so 100% Fit never overflows by a few pixels and triggers a scrollbar <-> ResizeObserver loop.
   const fitScale = Math.min(
-    Math.max(120, paneSize.width - 32) / naturalWidth,
-    Math.max(120, paneSize.height - 32) / naturalHeight
+    Math.max(120, paneSize.width - 44) / naturalWidth,
+    Math.max(120, paneSize.height - 44) / naturalHeight
   );
   const scale = Math.max(0.05, fitScale * zoomFactor);
 
-  const displayWidth = Math.max(1, Math.round(naturalWidth * scale));
-  const displayHeight = Math.max(1, Math.round(naturalHeight * scale));
+  const displayWidth = Math.max(1, Math.floor(naturalWidth * scale));
+  const displayHeight = Math.max(1, Math.floor(naturalHeight * scale));
 
   const naturalBrushWidth = toNaturalSize(
     activeTool === 'highlighter' ? logicalBrushSize * 1.2 : logicalBrushSize,
@@ -443,8 +445,10 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
     if (!viewportEl) return;
 
     const measure = () => {
-      const w = viewportEl.clientWidth;
-      const h = viewportEl.clientHeight;
+      // Measure offsetWidth/offsetHeight (includes any scrollbar gutter, no border on .stage-viewport)
+      // so scrollbar appearance/disappearance cannot trigger ResizeObserver layout oscillation.
+      const w = viewportEl.offsetWidth || viewportEl.clientWidth;
+      const h = viewportEl.offsetHeight || viewportEl.clientHeight;
       if (w > 0 && h > 0) {
         setPaneSize((prev) =>
           Math.abs(prev.width - w) < 2 && Math.abs(prev.height - h) < 2
