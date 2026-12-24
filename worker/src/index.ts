@@ -68,6 +68,8 @@ export interface ParticipantInfo {
   online: boolean;
   currentPageIndex: number;
   submittedAt: number | null;
+  handRaisedAt: number | null;
+  trophiesCount: number;
   updatedAt: number;
 }
 
@@ -586,6 +588,12 @@ export class ClassroomRoom extends DurableObject<Env> {
 
     this.ensureColumn('room_meta', 'owner_user_id', 'TEXT');
     this.ensureColumn('registry_rooms', 'owner_user_id', 'TEXT');
+    this.ensureColumn('participants', 'hand_raised_at', 'INTEGER');
+    this.ensureColumn(
+      'participants',
+      'trophies_count',
+      'INTEGER NOT NULL DEFAULT 0'
+    );
   }
 
   private async destroyRoomStorage(
@@ -749,9 +757,11 @@ export class ClassroomRoom extends DurableObject<Env> {
         role: 'teacher' | 'student';
         current_page_index: number;
         submitted_at: number | null;
+        hand_raised_at: number | null;
+        trophies_count: number;
         updated_at: number;
       }>(
-        `SELECT id, name, role, current_page_index, submitted_at, updated_at
+        `SELECT id, name, role, current_page_index, submitted_at, hand_raised_at, trophies_count, updated_at
          FROM participants
          ORDER BY CASE WHEN role = 'teacher' THEN 0 ELSE 1 END, updated_at DESC`
       )
@@ -764,6 +774,8 @@ export class ClassroomRoom extends DurableObject<Env> {
       online: onlineSet.has(r.id),
       currentPageIndex: r.current_page_index,
       submittedAt: r.submitted_at,
+      handRaisedAt: r.hand_raised_at ?? null,
+      trophiesCount: typeof r.trophies_count === 'number' ? r.trophies_count : 0,
       updatedAt: r.updated_at,
     }));
   }
@@ -1998,19 +2010,26 @@ export class ClassroomRoom extends DurableObject<Env> {
           : crypto.randomUUID();
       const now = Date.now();
       const existing = this.sql
-        .exec<{ submitted_at: number | null; current_page_index: number }>(
-          'SELECT submitted_at, current_page_index FROM participants WHERE id = ?',
+        .exec<{
+          submitted_at: number | null;
+          current_page_index: number;
+          hand_raised_at: number | null;
+          trophies_count: number;
+        }>(
+          'SELECT submitted_at, current_page_index, hand_raised_at, trophies_count FROM participants WHERE id = ?',
           participantId
         )
         .toArray()[0];
 
       this.sql.exec(
-        `INSERT OR REPLACE INTO participants (id, name, role, current_page_index, submitted_at, updated_at)
-         VALUES (?, ?, 'student', ?, ?, ?)`,
+        `INSERT OR REPLACE INTO participants (id, name, role, current_page_index, submitted_at, hand_raised_at, trophies_count, updated_at)
+         VALUES (?, ?, 'student', ?, ?, ?, ?, ?)`,
         participantId,
         cleanName,
         existing?.current_page_index ?? 0,
         existing?.submitted_at ?? null,
+        existing?.hand_raised_at ?? null,
+        existing?.trophies_count ?? 0,
         now
       );
 
@@ -2909,7 +2928,98 @@ export class ClassroomRoom extends DurableObject<Env> {
           attachment.participantId
         );
       }
+      if (typeof msg.handRaised === 'boolean') {
+        this.sql.exec(
+          msg.handRaised
+            ? 'UPDATE participants SET hand_raised_at = COALESCE(hand_raised_at, ?), updated_at = ? WHERE id = ?'
+            : 'UPDATE participants SET hand_raised_at = NULL, updated_at = ? WHERE id = ?',
+          ...(msg.handRaised
+            ? [now, now, attachment.participantId]
+            : [now, attachment.participantId])
+        );
+      }
       this.broadcastPresence();
+    }
+
+    if (msgType === 'lower_hands') {
+      if (attachment.role !== 'teacher') return;
+      const rawIds = Array.isArray(msg.studentIds)
+        ? msg.studentIds.filter((id): id is string => typeof id === 'string')
+        : [];
+      const targetIds = Array.from(
+        new Set(rawIds.map((id) => id.trim()).filter((id) => id && id !== 'teacher'))
+      );
+      if (targetIds.length === 0) return;
+
+      const now = Date.now();
+      for (const sid of targetIds) {
+        this.sql.exec(
+          "UPDATE participants SET hand_raised_at = NULL, updated_at = ? WHERE id = ? AND role = 'student'",
+          now,
+          sid
+        );
+      }
+      this.broadcastPresence();
+      return;
+    }
+
+    if (msgType === 'award_trophy') {
+      if (attachment.role !== 'teacher') return;
+      const rawIds = Array.isArray(msg.studentIds)
+        ? msg.studentIds.filter((id): id is string => typeof id === 'string')
+        : [];
+      const targetIds = Array.from(
+        new Set(rawIds.map((id) => id.trim()).filter((id) => id && id !== 'teacher'))
+      );
+      if (targetIds.length === 0) return;
+
+      const rawDelta =
+        typeof msg.delta === 'number' && Number.isFinite(msg.delta)
+          ? Math.trunc(msg.delta)
+          : 1;
+      const delta = Math.max(-10, Math.min(10, rawDelta));
+      if (delta === 0) return;
+
+      const now = Date.now();
+      const awardedStudents: Array<{
+        id: string;
+        name: string;
+        trophiesCount: number;
+      }> = [];
+
+      for (const sid of targetIds) {
+        const row = this.sql
+          .exec<{ id: string; name: string; trophies_count: number }>(
+            "SELECT id, name, trophies_count FROM participants WHERE id = ? AND role = 'student' LIMIT 1",
+            sid
+          )
+          .toArray()[0];
+        if (!row) continue;
+
+        const nextCount = Math.max(0, (row.trophies_count ?? 0) + delta);
+        this.sql.exec(
+          "UPDATE participants SET trophies_count = ?, updated_at = ? WHERE id = ? AND role = 'student'",
+          nextCount,
+          now,
+          sid
+        );
+        awardedStudents.push({
+          id: row.id,
+          name: row.name,
+          trophiesCount: nextCount,
+        });
+      }
+
+      if (awardedStudents.length === 0) return;
+
+      this.broadcastPresence();
+      this.broadcastAll({
+        type: 'trophy_awarded',
+        teacherName: attachment.name || 'Giáo viên',
+        delta,
+        students: awardedStudents,
+      });
+      return;
     }
 
     if (msgType === 'request_sync') {

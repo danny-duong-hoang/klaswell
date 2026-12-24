@@ -7,6 +7,7 @@ import type {
   RemoteCursorItem,
   RoomControls,
   RoomSummary,
+  TrophyAwardedEvent,
   ViewPresenceItem,
   WorkSnapshot,
 } from '../types';
@@ -57,6 +58,7 @@ interface UseClassroomCallbacks {
   onAssetsUpdated: (room: RoomSummary) => void;
   onControlsUpdated: (controls: RoomControls) => void;
   onAudioSync: (playback: AudioPlaybackState) => void;
+  onTrophyAwarded?: (event: TrophyAwardedEvent) => void;
   onActionRejected?: (reason: string) => void;
   onRoomClosed?: (reason: string) => void;
   onRemovedFromRoom?: (reason: string) => void;
@@ -476,6 +478,21 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
           return;
         }
 
+        if (msgType === 'trophy_awarded') {
+          const event: TrophyAwardedEvent = {
+            teacherName:
+              typeof msg.teacherName === 'string' && msg.teacherName.trim()
+                ? msg.teacherName.trim()
+                : 'Giáo viên',
+            delta: typeof msg.delta === 'number' ? msg.delta : 1,
+            students: Array.isArray(msg.students)
+              ? (msg.students as TrophyAwardedEvent['students'])
+              : [],
+          };
+          callbacksRef.current.onTrophyAwarded?.(event);
+          return;
+        }
+
         if (msgType === 'room_closed' || msgType === 'removed_from_room') {
           const reason =
             (msg.reason as string) ||
@@ -624,9 +641,14 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
   );
 
   const sendStudentStatus = useCallback(
-    (patch: { currentPageIndex?: number; submitted?: boolean }) => {
+    (patch: {
+      currentPageIndex?: number;
+      submitted?: boolean;
+      handRaised?: boolean;
+    }) => {
       if (
         patch.submitted === undefined &&
+        patch.handRaised === undefined &&
         typeof patch.currentPageIndex === 'number'
       ) {
         const normalizedPage = Math.max(0, Math.floor(patch.currentPageIndex));
@@ -729,6 +751,35 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
     [sendMessage]
   );
 
+  const awardTrophies = useCallback(
+    (studentIds: string[], delta = 1) => {
+      const cleaned = Array.from(
+        new Set(studentIds.map((id) => id.trim()).filter(Boolean))
+      );
+      if (cleaned.length === 0 || delta === 0) return;
+      sendMessage({
+        type: 'award_trophy',
+        studentIds: cleaned,
+        delta,
+      });
+    },
+    [sendMessage]
+  );
+
+  const lowerStudentHands = useCallback(
+    (studentIds: string[]) => {
+      const cleaned = Array.from(
+        new Set(studentIds.map((id) => id.trim()).filter(Boolean))
+      );
+      if (cleaned.length === 0) return;
+      sendMessage({
+        type: 'lower_hands',
+        studentIds: cleaned,
+      });
+    },
+    [sendMessage]
+  );
+
   const getCachedBoard = useCallback(
     (boardKey: string): Record<string, WorkSnapshot> => {
       return boardsByKeyRef.current[boardKey] ?? {};
@@ -758,6 +809,8 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
     requestSync,
     removeStudent,
     removeStudents,
+    awardTrophies,
+    lowerStudentHands,
     subscribeCursors,
     getCursorsSnapshot,
     getCachedBoard,

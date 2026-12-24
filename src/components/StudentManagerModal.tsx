@@ -2,11 +2,13 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckSquare,
   Eye,
+  Hand,
   Lock,
   RotateCcw,
   Search,
   Square,
   Trash2,
+  Trophy,
   Unlock,
   Users,
   Wrench,
@@ -34,6 +36,8 @@ interface StudentManagerModalProps {
     studentIds: string[],
     toolsOrReset: ToolType[] | null
   ) => void;
+  onBatchAwardTrophies: (studentIds: string[], delta?: number) => void;
+  onBatchLowerHands: (studentIds: string[]) => void;
   onBatchRemoveStudents: (studentIds: string[]) => void;
   onClose: () => void;
 }
@@ -62,6 +66,8 @@ export const StudentManagerModal: React.FC<StudentManagerModalProps> = ({
   onSelectStudentBoard,
   onBatchLockStudents,
   onBatchSetAllowedTools,
+  onBatchAwardTrophies,
+  onBatchLowerHands,
   onBatchRemoveStudents,
   onClose,
 }) => {
@@ -119,6 +125,10 @@ export const StudentManagerModal: React.FC<StudentManagerModalProps> = ({
     () => students.filter((s) => !s.online),
     [students]
   );
+  const raisedStudents = useMemo(
+    () => students.filter((s) => s.handRaisedAt != null),
+    [students]
+  );
   const onlineCount = useMemo(
     () => students.filter((s) => s.online).length,
     [students]
@@ -128,6 +138,9 @@ export const StudentManagerModal: React.FC<StudentManagerModalProps> = ({
 
   const selectedSet = new Set(selectedIds);
   const hasSelection = selectedIds.length > 0;
+  const selectedRaisedIds = selectedIds.filter((id) =>
+    raisedStudents.some((s) => s.id === id)
+  );
 
   const toggleStudentSelection = (id: string) => {
     setConfirmingBatchDelete(false);
@@ -147,6 +160,11 @@ export const StudentManagerModal: React.FC<StudentManagerModalProps> = ({
   const handleSelectOffline = () => {
     setConfirmingBatchDelete(false);
     setSelectedIds(offlineStudents.map((s) => s.id));
+  };
+
+  const handleSelectRaised = () => {
+    setConfirmingBatchDelete(false);
+    setSelectedIds(raisedStudents.map((s) => s.id));
   };
 
   const handleClearSelection = () => {
@@ -258,6 +276,16 @@ export const StudentManagerModal: React.FC<StudentManagerModalProps> = ({
                 Chọn HS offline ({offlineStudents.length})
               </button>
             )}
+            {raisedStudents.length > 0 && (
+              <button
+                type="button"
+                className="scope-chip-btn is-warning-outline"
+                onClick={handleSelectRaised}
+                data-testid="btn-manager-select-raised"
+              >
+                Chọn đang giơ tay ({raisedStudents.length})
+              </button>
+            )}
             {hasSelection && (
               <button
                 type="button"
@@ -338,6 +366,18 @@ export const StudentManagerModal: React.FC<StudentManagerModalProps> = ({
                       {st.submittedAt && (
                         <span className="roster-submitted-tag">Đã nộp</span>
                       )}
+                      {st.handRaisedAt != null && (
+                        <span className="student-manager-pill is-warning">
+                          <Hand size={10} />
+                          Giơ tay
+                        </span>
+                      )}
+                      {(st.trophiesCount ?? 0) > 0 && (
+                        <span className="student-manager-pill is-trophy">
+                          <Trophy size={10} />
+                          {st.trophiesCount}
+                        </span>
+                      )}
                       {isSpotlighted && (
                         <span className="roster-spotlight-tag">Đang chiếu</span>
                       )}
@@ -356,6 +396,20 @@ export const StudentManagerModal: React.FC<StudentManagerModalProps> = ({
                       )}
                     </div>
                   </div>
+
+                  <button
+                    type="button"
+                    className="student-manager-trophy-btn"
+                    data-testid={`btn-manager-award-one-${st.id}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onBatchAwardTrophies([st.id], 1);
+                    }}
+                    title={`Tặng +1 cúp cho ${st.name}`}
+                  >
+                    <Trophy size={12} />
+                    <span>+1</span>
+                  </button>
 
                   <button
                     type="button"
@@ -488,6 +542,29 @@ export const StudentManagerModal: React.FC<StudentManagerModalProps> = ({
             </span>
 
             <div className="student-manager-batch-actions">
+              <button
+                type="button"
+                className="scope-chip-btn is-trophy-outline"
+                disabled={!hasSelection}
+                onClick={() => onBatchAwardTrophies(selectedIds, 1)}
+                data-testid="btn-manager-batch-trophy"
+              >
+                <Trophy size={13} />
+                <span>Tặng cúp (+1)</span>
+              </button>
+
+              {selectedRaisedIds.length > 0 && (
+                <button
+                  type="button"
+                  className="scope-chip-btn"
+                  onClick={() => onBatchLowerHands(selectedRaisedIds)}
+                  data-testid="btn-manager-batch-lower-hand"
+                >
+                  <Hand size={13} />
+                  <span>Hạ tay ({selectedRaisedIds.length})</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 className="scope-chip-btn is-warning-outline"

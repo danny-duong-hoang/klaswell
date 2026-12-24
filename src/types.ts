@@ -292,6 +292,8 @@ export interface ParticipantInfo {
   online: boolean;
   currentPageIndex: number;
   submittedAt: number | null;
+  handRaisedAt?: number | null;
+  trophiesCount?: number;
   updatedAt: number;
 }
 
@@ -305,6 +307,16 @@ export interface RoomSummary {
   pages: RemotePageMeta[];
   audio: RoomAudioMeta | null;
   createdAt: number;
+}
+
+export interface TrophyAwardedEvent {
+  teacherName: string;
+  delta: number;
+  students: Array<{
+    id: string;
+    name: string;
+    trophiesCount: number;
+  }>;
 }
 
 export interface DashboardStudentSummary {

@@ -9,6 +9,7 @@ import {
   Copy,
   Eye,
   EyeOff,
+  Hand,
   Layers,
   ListChecks,
   Lock,
@@ -20,6 +21,7 @@ import {
   SlidersHorizontal,
   Timer,
   Trash2,
+  Trophy,
   Unlock,
   UploadCloud,
   UserCheck,
@@ -41,6 +43,7 @@ import {
   resolveStudentPageNavMode,
   type StudentPageNavMode,
 } from '../utils/pageScopeLogic';
+import { getRaisedHandStudents } from '../utils/classroomFeedbackLogic';
 
 interface LiveClassroomBarProps {
   roomCode: string;
@@ -80,6 +83,9 @@ interface LiveClassroomBarProps {
   onRequestSync?: () => void;
   isSyncingState?: boolean;
   onRequestRemoveStudent?: (student: ParticipantInfo) => void;
+  onToggleRaiseHand?: (raised: boolean) => void;
+  onLowerStudentHands?: (studentIds: string[]) => void;
+  onAwardTrophy?: (studentIds: string[], delta?: number) => void;
   onSubmitWork: (submitted: boolean) => void;
   onLeaveRoom: () => void;
   onCloseAndDeleteRoom?: () => void;
@@ -125,6 +131,9 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
   onRequestSync,
   isSyncingState = false,
   onRequestRemoveStudent,
+  onToggleRaiseHand,
+  onLowerStudentHands,
+  onAwardTrophy,
   onSubmitWork,
   onLeaveRoom,
   onCloseAndDeleteRoom,
@@ -185,10 +194,13 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
 
   const students = participants.filter((p) => p.role === 'student');
   const onlineStudents = students.filter((p) => p.online);
+  const raisedHandStudents = getRaisedHandStudents(students);
   const hasMultipleStudents = students.length > 1;
   const pageNavMode = resolveStudentPageNavMode(controls);
   const selfInfo = students.find((p) => p.id === selfParticipantId);
   const isSubmitted = Boolean(selfInfo?.submittedAt);
+  const isHandRaised = selfInfo?.handRaisedAt != null;
+  const selfTrophiesCount = selfInfo?.trophiesCount ?? 0;
 
   const spotlightStudent = controls.spotlightBoardKey
     ? students.find((p) => p.id === controls.spotlightBoardKey) ?? null
@@ -267,9 +279,21 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
               <span>{copied ? 'Đã chép link' : 'Mời HS'}</span>
             </button>
           ) : (
-            <span className="live-student-name-chip" data-testid="live-student-badge">
-              Học sinh: <strong>{selfName}</strong>
-            </span>
+            <>
+              <span className="live-student-name-chip" data-testid="live-student-badge">
+                Học sinh: <strong>{selfName}</strong>
+              </span>
+              {selfTrophiesCount > 0 && (
+                <span
+                  className="live-trophy-counter-pill"
+                  data-testid="student-trophy-badge"
+                  title={`Bạn đã đạt ${selfTrophiesCount} cúp khen ngợi trong buổi học này`}
+                >
+                  <Trophy size={13} />
+                  <span>{selfTrophiesCount}</span>
+                </span>
+              )}
+            </>
           )}
         </div>
 
@@ -788,6 +812,25 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
                 </span>
               )}
 
+            {onToggleRaiseHand && (
+              <button
+                type="button"
+                className={`live-chip-btn ${
+                  isHandRaised ? 'is-hand-raised' : ''
+                }`}
+                data-testid="btn-student-raise-hand"
+                onClick={() => onToggleRaiseHand(!isHandRaised)}
+                title={
+                  isHandRaised
+                    ? 'Bấm để hạ tay xuống'
+                    : 'Giơ tay báo giáo viên khi bạn cần hỗ trợ hoặc muốn phát biểu'
+                }
+              >
+                <Hand size={14} />
+                <span>{isHandRaised ? 'Đang giơ tay' : 'Giơ tay'}</span>
+              </button>
+            )}
+
             <button
               type="button"
               className={`live-chip-btn ${
@@ -1060,6 +1103,19 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
             </button>
           )}
 
+          {raisedHandStudents.length > 0 && (
+            <button
+              type="button"
+              className="roster-raised-alert-btn"
+              data-testid="btn-raised-hand-jump"
+              onClick={() => onSelectBoardKey(raisedHandStudents[0].id)}
+              title={`Đang giơ tay: ${raisedHandStudents.map((s) => s.name).join(', ')} — bấm để xem bài của ${raisedHandStudents[0].name}`}
+            >
+              <Hand size={13} />
+              <span>{raisedHandStudents.length} giơ tay</span>
+            </button>
+          )}
+
           <div className="live-roster-chips">
             <button
               type="button"
@@ -1094,6 +1150,8 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
                 const isSpotlighted = controls.spotlightBoardKey === st.id;
                 const studentCustomTools = perStudentToolMap[st.id];
                 const isIndividuallyLocked = Boolean(perStudentLockMap[st.id]);
+                const isStudentHandRaised = st.handRaisedAt != null;
+                const studentTrophies = st.trophiesCount ?? 0;
                 return (
                   <div key={st.id} className="roster-student-wrap">
                     <button
@@ -1101,8 +1159,8 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
                       className={`roster-chip ${isViewing ? 'is-selected' : ''} ${
                         isSpotlighted ? 'is-spotlighted' : ''
                       } ${isIndividuallyLocked ? 'is-locked' : ''} ${
-                        st.online ? 'is-online' : 'is-offline'
-                      }`}
+                        isStudentHandRaised ? 'is-hand-raised' : ''
+                      } ${st.online ? 'is-online' : 'is-offline'}`}
                       data-testid={`roster-student-${st.id}`}
                       onClick={() => onSelectBoardKey(st.id)}
                       title={`Xem & chấm bài của ${st.name}`}
@@ -1116,6 +1174,25 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
                       <span className="roster-page-tag">
                         P.{st.currentPageIndex + 1}
                       </span>
+                      {studentTrophies > 0 && (
+                        <span
+                          className="roster-trophy-tag"
+                          data-testid={`roster-trophy-tag-${st.id}`}
+                          title={`${st.name} hiện có ${studentTrophies} cúp khen ngợi`}
+                        >
+                          <Trophy size={10} />
+                          {studentTrophies}
+                        </span>
+                      )}
+                      {isStudentHandRaised && (
+                        <span
+                          className="roster-hand-tag"
+                          data-testid={`roster-hand-tag-${st.id}`}
+                          title={`${st.name} đang giơ tay`}
+                        >
+                          <Hand size={10} />
+                        </span>
+                      )}
                       {isIndividuallyLocked && (
                         <span
                           className="roster-lock-tag"
@@ -1181,6 +1258,54 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
                             data-testid={`student-actions-popover-${st.id}`}
                             role="menu"
                           >
+                            {onAwardTrophy && (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="live-dropdown-item is-trophy-item"
+                                data-testid={`btn-student-award-trophy-${st.id}`}
+                                onClick={() => {
+                                  setOpenMenu(null);
+                                  onAwardTrophy([st.id], 1);
+                                }}
+                              >
+                                <Trophy size={15} />
+                                <div className="live-dropdown-item-text">
+                                  <strong>Tặng cúp (+1)</strong>
+                                  <span>
+                                    Khen ngợi &amp; cộng 1 cúp cho {st.name}
+                                  </span>
+                                </div>
+                                <span className="live-dropdown-pill is-trophy">
+                                  🏆 {studentTrophies}
+                                </span>
+                              </button>
+                            )}
+
+                            {isStudentHandRaised && onLowerStudentHands && (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="live-dropdown-item"
+                                data-testid={`btn-student-lower-hand-${st.id}`}
+                                onClick={() => {
+                                  setOpenMenu(null);
+                                  onLowerStudentHands([st.id]);
+                                }}
+                              >
+                                <Hand size={15} />
+                                <div className="live-dropdown-item-text">
+                                  <strong>Hạ tay</strong>
+                                  <span>
+                                    Đánh dấu đã hỗ trợ xong {st.name}
+                                  </span>
+                                </div>
+                                <span className="live-dropdown-pill is-warning">
+                                  Đang giơ
+                                </span>
+                              </button>
+                            )}
+
                             {onToggleStudentDrawingLock && (
                               <button
                                 type="button"

@@ -12,6 +12,7 @@ import {
   Settings2,
   SlidersHorizontal,
   Timer,
+  Trophy,
   UserCheck,
   ZoomIn,
   ZoomOut,
@@ -90,6 +91,10 @@ import {
   resolveRouteFromLocation,
   type AppRoute,
 } from './utils/routeLogic';
+import {
+  getRaisedHandStudents,
+  playTrophyChime,
+} from './utils/classroomFeedbackLogic';
 import {
   normalizeToastDurationSec,
   pushToast,
@@ -287,6 +292,16 @@ export const App: React.FC = () => {
   const [isSyncingRoomState, setIsSyncingRoomState] = useState<boolean>(false);
   const [studentPendingRemove, setStudentPendingRemove] =
     useState<ParticipantInfo | null>(null);
+  const [trophyCelebration, setTrophyCelebration] = useState<{
+    teacherName: string;
+    studentName: string;
+    delta: number;
+    totalCount: number;
+    key: number;
+  } | null>(null);
+  const trophyCelebrationTimerRef = useRef<number | null>(null);
+  const prevRaisedHandIdsRef = useRef<Set<string>>(new Set());
+  const hasSeededRaisedHandsRef = useRef<boolean>(false);
   const [teacherViewedBoardKey, setTeacherViewedBoardKey] =
     useState<string>('teacher');
   const [isLaserMode, setIsLaserMode] = useState<boolean>(false);
@@ -478,6 +493,8 @@ export const App: React.FC = () => {
     requestSync,
     removeStudent,
     removeStudents,
+    awardTrophies,
+    lowerStudentHands,
     subscribeCursors,
     getCursorsSnapshot,
     getCachedBoard,
@@ -687,6 +704,41 @@ export const App: React.FC = () => {
     },
     onAudioSync: () => {
       // Handled reactively via liveRoom?.audioPlayback prop on AudioPlayerBar
+    },
+    onTrophyAwarded: (event) => {
+      const currentSession = teacherSessionRef.current;
+      if (!currentSession || event.delta <= 0) return;
+
+      if (currentSession.role === 'student') {
+        const selfReward = event.students.find(
+          (s) => s.id === currentSession.participantId
+        );
+        if (!selfReward) return;
+        playTrophyChime();
+        if (trophyCelebrationTimerRef.current !== null) {
+          window.clearTimeout(trophyCelebrationTimerRef.current);
+        }
+        setTrophyCelebration({
+          teacherName: event.teacherName,
+          studentName: selfReward.name,
+          delta: event.delta,
+          totalCount: selfReward.trophiesCount,
+          key: Date.now(),
+        });
+        trophyCelebrationTimerRef.current = window.setTimeout(() => {
+          setTrophyCelebration(null);
+          trophyCelebrationTimerRef.current = null;
+        }, 2800);
+      } else if (event.students.length > 0) {
+        const label =
+          event.students.length === 1
+            ? event.students[0].name
+            : `${event.students.length} học sinh`;
+        pushToast({
+          message: `Đã tặng +${event.delta} cúp khen ngợi cho ${label}.`,
+          variant: 'success',
+        });
+      }
     },
     onActionRejected: (reason) => {
       pushToast({ message: reason, variant: 'warning' });
@@ -1043,6 +1095,32 @@ export const App: React.FC = () => {
     () => liveParticipants.filter((p) => p.role === 'student'),
     [liveParticipants]
   );
+
+  // Track newly raised student hands and notify the teacher cleanly
+  useEffect(() => {
+    if (!liveSession || liveSession.role !== 'teacher' || !liveRoom) {
+      hasSeededRaisedHandsRef.current = false;
+      prevRaisedHandIdsRef.current = new Set();
+      return;
+    }
+    const raisedNow = getRaisedHandStudents(liveParticipants);
+    const nextSet = new Set(raisedNow.map((s) => s.id));
+    if (!hasSeededRaisedHandsRef.current) {
+      hasSeededRaisedHandsRef.current = true;
+      prevRaisedHandIdsRef.current = nextSet;
+      return;
+    }
+    const prevSet = prevRaisedHandIdsRef.current;
+    for (const st of raisedNow) {
+      if (!prevSet.has(st.id)) {
+        pushToast({
+          message: `✋ ${st.name} đang giơ tay!`,
+          variant: 'info',
+        });
+      }
+    }
+    prevRaisedHandIdsRef.current = nextSet;
+  }, [liveSession, liveRoom, liveParticipants]);
 
   // If the teacher is inspecting a student who gets removed from the room, jump back to teacher/shared board
   useEffect(() => {
@@ -2772,7 +2850,32 @@ export const App: React.FC = () => {
           onEnterRoomAsTeacher={handleEnterRoomFromDashboard}
           onCurrentRoomDeleted={() => handleLeaveLiveRoom()}
         />
-        <ToastViewport />
+        {trophyCelebration && (
+        <div
+          key={trophyCelebration.key}
+          className="trophy-celebration-overlay"
+          data-testid="trophy-celebration-banner"
+          role="status"
+          onClick={() => setTrophyCelebration(null)}
+        >
+          <div className="trophy-celebration-card">
+            <div className="trophy-celebration-icon-ring">
+              <Trophy size={34} />
+            </div>
+            <div className="trophy-celebration-text">
+              <strong>
+                Chúc mừng {trophyCelebration.studentName}! +{trophyCelebration.delta} Cúp
+              </strong>
+              <span>
+                {trophyCelebration.teacherName} đã tặng bạn cúp khen ngợi · Tổng:{' '}
+                <b>🏆 {trophyCelebration.totalCount}</b>
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <ToastViewport />
       </>
     );
   }
@@ -3065,6 +3168,21 @@ export const App: React.FC = () => {
           onRequestRemoveStudent={
             liveSession.role === 'teacher'
               ? (student) => setStudentPendingRemove(student)
+              : undefined
+          }
+          onToggleRaiseHand={
+            liveSession.role === 'student'
+              ? (raised) => sendStudentStatus({ handRaised: raised })
+              : undefined
+          }
+          onLowerStudentHands={
+            liveSession.role === 'teacher'
+              ? (studentIds) => lowerStudentHands(studentIds)
+              : undefined
+          }
+          onAwardTrophy={
+            liveSession.role === 'teacher'
+              ? (studentIds, delta = 1) => awardTrophies(studentIds, delta)
               : undefined
           }
           onSubmitWork={(submitted) => sendStudentStatus({ submitted })}
@@ -3777,6 +3895,16 @@ export const App: React.FC = () => {
             variant: 'success',
           });
         }}
+        onBatchAwardTrophies={(studentIds, delta = 1) =>
+          awardTrophies(studentIds, delta)
+        }
+        onBatchLowerHands={(studentIds) => {
+          lowerStudentHands(studentIds);
+          pushToast({
+            message: `Đã hạ tay cho ${studentIds.length} học sinh.`,
+            variant: 'info',
+          });
+        }}
         onClose={() => setShowStudentManagerModal(false)}
       />
 
@@ -3968,6 +4096,31 @@ export const App: React.FC = () => {
         }}
         onCancel={() => setStudentPendingRemove(null)}
       />
+
+      {trophyCelebration && (
+        <div
+          key={trophyCelebration.key}
+          className="trophy-celebration-overlay"
+          data-testid="trophy-celebration-banner"
+          role="status"
+          onClick={() => setTrophyCelebration(null)}
+        >
+          <div className="trophy-celebration-card">
+            <div className="trophy-celebration-icon-ring">
+              <Trophy size={34} />
+            </div>
+            <div className="trophy-celebration-text">
+              <strong>
+                Chúc mừng {trophyCelebration.studentName}! +{trophyCelebration.delta} Cúp
+              </strong>
+              <span>
+                {trophyCelebration.teacherName} đã tặng bạn cúp khen ngợi · Tổng:{' '}
+                <b>🏆 {trophyCelebration.totalCount}</b>
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
 
       <ToastViewport />
     </div>
