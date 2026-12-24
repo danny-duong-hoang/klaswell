@@ -11,6 +11,7 @@ import {
   EyeOff,
   Hand,
   Layers,
+  LayoutGrid,
   ListChecks,
   Lock,
   LogOut,
@@ -69,6 +70,7 @@ interface LiveClassroomBarProps {
   onOpenPageScopeModal?: () => void;
   onOpenToolScopeModal?: (targetId?: string) => void;
   onOpenStudentManager?: () => void;
+  onOpenClassOverview?: () => void;
   onOpenPeerViewModal?: () => void;
   onOpenPeerGradingModal?: () => void;
   studentViewedBoardKey?: string;
@@ -117,6 +119,7 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
   onOpenPageScopeModal,
   onOpenToolScopeModal,
   onOpenStudentManager,
+  onOpenClassOverview,
   onOpenPeerViewModal,
   onOpenPeerGradingModal,
   studentViewedBoardKey = 'self',
@@ -1100,6 +1103,22 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
             >
               <ListChecks size={13} />
               <span>Quản lý</span>
+            </button>
+          )}
+
+          {students.length > 0 && onOpenClassOverview && (
+            <button
+              type="button"
+              className="roster-manage-btn"
+              data-testid="btn-open-class-overview"
+              onClick={() => {
+                setOpenMenu(null);
+                onOpenClassOverview();
+              }}
+              title="Xem bảng tiến độ từng trang & lưới xem song song nhiều học sinh"
+            >
+              <LayoutGrid size={13} />
+              <span>Tổng quan</span>
             </button>
           )}
 

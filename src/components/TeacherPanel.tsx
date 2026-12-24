@@ -3,6 +3,7 @@ import {
   BookOpenText,
   FileAudio,
   FilePlus2,
+  FolderHeart,
   ImagePlus,
   Loader2,
   Maximize,
@@ -22,6 +23,7 @@ interface TeacherPanelProps {
   onUploadAudio: (file: File) => void;
   onRemoveAudio: () => void;
   onOpenCreateReadingText?: () => void;
+  onOpenLessonLibrary?: () => void;
   onEnterStudentFullscreen?: () => void;
   onClosePanel?: () => void;
   variant: 'onboarding' | 'drawer';
@@ -37,6 +39,7 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
   onUploadAudio,
   onRemoveAudio,
   onOpenCreateReadingText,
+  onOpenLessonLibrary,
   onEnterStudentFullscreen,
   onClosePanel,
   variant,
@@ -100,30 +103,40 @@ export const TeacherPanel: React.FC<TeacherPanelProps> = ({
             </p>
           )}
         </div>
-        {variant === 'drawer' && (
-          <div className="teacher-drawer-header-btns">
-            {onEnterStudentFullscreen && (
-              <button
-                type="button"
-                className="teacher-fullscreen-btn"
-                onClick={onEnterStudentFullscreen}
-                title="Mở toàn màn hình chỉ hiển thị công cụ cho học sinh"
-              >
-                <Maximize size={16} />
-                <span>Chế độ Học sinh (Full màn hình)</span>
-              </button>
-            )}
-            {onClosePanel && (
-              <button
-                type="button"
-                className="teacher-done-btn"
-                onClick={onClosePanel}
-              >
-                Thu gọn
-              </button>
-            )}
-          </div>
-        )}
+        <div className="teacher-drawer-header-btns">
+          {onOpenLessonLibrary && (
+            <button
+              type="button"
+              className="teacher-library-btn"
+              data-testid="btn-open-lesson-library"
+              onClick={onOpenLessonLibrary}
+              title="Lưu trọn bộ bài giảng thành file .klaswell / Thư viện hoặc mở lại giáo án cũ"
+            >
+              <FolderHeart size={16} />
+              <span>{hasPages ? 'Lưu / Mở giáo án (.klaswell)' : 'Mở giáo án (.klaswell)'}</span>
+            </button>
+          )}
+          {variant === 'drawer' && onEnterStudentFullscreen && (
+            <button
+              type="button"
+              className="teacher-fullscreen-btn"
+              onClick={onEnterStudentFullscreen}
+              title="Mở toàn màn hình chỉ hiển thị công cụ cho học sinh"
+            >
+              <Maximize size={16} />
+              <span>Chế độ Học sinh (Full màn hình)</span>
+            </button>
+          )}
+          {variant === 'drawer' && onClosePanel && (
+            <button
+              type="button"
+              className="teacher-done-btn"
+              onClick={onClosePanel}
+            >
+              Thu gọn
+            </button>
+          )}
+        </div>
       </div>
 
       {loadingStatus && (

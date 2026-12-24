@@ -20,8 +20,10 @@ import {
 import { AdminPortal } from './components/AdminPortal';
 import { AudioPlayerBar } from './components/AudioPlayerBar';
 import { ClassroomDashboard } from './components/ClassroomDashboard';
+import { ClassOverviewModal } from './components/ClassOverviewModal';
 import { ClassroomTimerWidget } from './components/ClassroomTimerWidget';
 import { ConfirmModal } from './components/ConfirmModal';
+import { LessonLibraryModal } from './components/LessonLibraryModal';
 import { LiveClassroomBar } from './components/LiveClassroomBar';
 import { LiveClassroomModal } from './components/LiveClassroomModal';
 import { PageNavigationBar } from './components/PageNavigationBar';
@@ -122,6 +124,15 @@ import {
   exportPageToPngBlob,
 } from './utils/canvasRender';
 import { loadAudioFile, loadWorksheetFiles } from './utils/fileLoaders';
+import {
+  getSavedLessonBlob,
+  saveLessonToLibrary,
+} from './utils/lessonLibraryDb';
+import {
+  encodeKlaswellPackageBlob,
+  hydrateKlaswellPackageBlob,
+  type HydratedKlaswellPackage,
+} from './utils/lessonPackage';
 import { createTextWorksheetPage } from './utils/readingTextLogic';
 import {
   buildRoomAudioUrl,
@@ -271,6 +282,10 @@ export const App: React.FC = () => {
   const [showPageScopeModal, setShowPageScopeModal] = useState<boolean>(false);
   const [showToolScopeModal, setShowToolScopeModal] = useState<boolean>(false);
   const [showStudentManagerModal, setShowStudentManagerModal] =
+    useState<boolean>(false);
+  const [showClassOverviewModal, setShowClassOverviewModal] =
+    useState<boolean>(false);
+  const [showLessonLibraryModal, setShowLessonLibraryModal] =
     useState<boolean>(false);
   const [toolScopeInitialTargetId, setToolScopeInitialTargetId] =
     useState<string>('class');
@@ -502,6 +517,7 @@ export const App: React.FC = () => {
     lowerStudentHands,
     subscribeCursors,
     getCursorsSnapshot,
+    subscribeBoards,
     getCachedBoard,
   } = useClassroom({
     onInitialRoomState: ({
@@ -2177,6 +2193,201 @@ export const App: React.FC = () => {
     setTimeout(() => URL.revokeObjectURL(downloadUrl), 2500);
   };
 
+  const activeAudioBookmarks: AudioBookmark[] = liveSession
+    ? (liveControls.audioBookmarks ?? [])
+    : localAudioBookmarks;
+
+  const handleUpdateAudioBookmarks = useCallback(
+    (nextBookmarks: AudioBookmark[]) => {
+      if (liveSession) {
+        if (liveSession.role !== 'teacher') return;
+        sendTeacherControls({ audioBookmarks: nextBookmarks });
+      } else {
+        setLocalAudioBookmarks(nextBookmarks);
+      }
+    },
+    [liveSession, sendTeacherControls]
+  );
+
+  const buildCurrentLessonPackage = useCallback(
+    async (title: string, includeTeacherNotes: boolean): Promise<Blob> => {
+      const teacherSnapshots: Record<string, WorkSnapshot> = {};
+      if (includeTeacherNotes) {
+        const teacherSource =
+          !liveSession ||
+          activeBoardKey === 'teacher' ||
+          activeBoardKey === 'shared'
+            ? (pid: string) => normalizeWorkSnapshot(getPageSnapshot(pid))
+            : (pid: string) =>
+                normalizeWorkSnapshot(
+                  getCachedBoard(
+                    liveControls.collaborationMode === 'shared'
+                      ? 'shared'
+                      : 'teacher'
+                  )[pid]
+                );
+        for (const p of pages) {
+          const snap = teacherSource(p.id);
+          if (snapshotHasWork(snap)) {
+            teacherSnapshots[p.id] = snap;
+          }
+        }
+      }
+      return encodeKlaswellPackageBlob({
+        title,
+        pages,
+        audio,
+        audioBookmarks: activeAudioBookmarks,
+        teacherBoardByPageId: teacherSnapshots,
+      });
+    },
+    [
+      liveSession,
+      activeBoardKey,
+      liveControls.collaborationMode,
+      pages,
+      audio,
+      activeAudioBookmarks,
+      getPageSnapshot,
+      getCachedBoard,
+    ]
+  );
+
+  const applyHydratedLessonPackage = useCallback(
+    (hydrated: HydratedKlaswellPackage) => {
+      for (const u of pageUrlsRef.current) {
+        if (u.startsWith('blob:')) URL.revokeObjectURL(u);
+      }
+      pageUrlsRef.current = hydrated.pageObjectUrls;
+      if (audioUrlRef.current && audioUrlRef.current.startsWith('blob:')) {
+        URL.revokeObjectURL(audioUrlRef.current);
+      }
+      audioUrlRef.current = hydrated.audio?.url ?? null;
+
+      setPages(hydrated.pages);
+      setAudio(hydrated.audio);
+      setLeftPageIndex(0);
+      setRightPageIndex(hydrated.pages.length > 1 ? 1 : 0);
+      setIsSplitView(false);
+      setFocusedSlot('left');
+      setShowAllToolsOverride(false);
+      setEditingTextId(null);
+      setSelectedEntity(null);
+
+      const targetBoard =
+        liveSession?.role === 'teacher'
+          ? liveControls.collaborationMode === 'shared'
+            ? 'shared'
+            : 'teacher'
+          : 'local';
+      if (liveSession?.role === 'teacher') {
+        setTeacherViewedBoardKey(targetBoard);
+        setHasLocalUnsyncedAssets(true);
+        sendTeacherControls({ audioBookmarks: hydrated.audioBookmarks });
+      } else {
+        setLocalAudioBookmarks(hydrated.audioBookmarks);
+      }
+
+      if (Object.keys(hydrated.teacherBoardByPageId).length > 0) {
+        replaceAllPageSnapshots(hydrated.teacherBoardByPageId, targetBoard);
+      } else {
+        resetAllPages();
+      }
+      setIsTeacherDrawerOpen(false);
+      pushToast({
+        message:
+          liveSession?.role === 'teacher'
+            ? `Đã mở giáo án "${hydrated.title}" — bấm "Cập nhật đề lên lớp" nếu muốn đồng bộ ngay cho học sinh.`
+            : `Đã mở giáo án "${hydrated.title}" (${hydrated.pages.length} trang).`,
+        variant: 'success',
+      });
+    },
+    [
+      liveSession?.role,
+      liveControls.collaborationMode,
+      sendTeacherControls,
+      replaceAllPageSnapshots,
+      resetAllPages,
+    ]
+  );
+
+  const handleSaveLessonToLibrary = useCallback(
+    async (title: string, includeTeacherNotes: boolean) => {
+      const packageBlob = await buildCurrentLessonPackage(
+        title,
+        includeTeacherNotes
+      );
+      await saveLessonToLibrary({
+        title,
+        pagesCount: pages.length,
+        hasAudio: Boolean(audio),
+        bookmarksCount: activeAudioBookmarks.length,
+        packageBlob,
+      });
+      pushToast({
+        message: `Đã lưu giáo án "${title.trim() || 'Bài giảng Klaswell'}" vào Thư viện trình duyệt.`,
+        variant: 'success',
+      });
+    },
+    [buildCurrentLessonPackage, pages.length, audio, activeAudioBookmarks.length]
+  );
+
+  const handleExportLessonFile = useCallback(
+    async (title: string, includeTeacherNotes: boolean) => {
+      const packageBlob = await buildCurrentLessonPackage(
+        title,
+        includeTeacherNotes
+      );
+      const safeName =
+        (title.trim() || 'bai-giang-klaswell')
+          .replace(/[^\p{L}\p{N}_-]+/gu, '-')
+          .replace(/-+/g, '-')
+          .replace(/^-|-$/g, '')
+          .toLowerCase() || 'bai-giang-klaswell';
+      triggerDownloadBlob(packageBlob, `${safeName}.klaswell`);
+      pushToast({
+        message: `Đã xuất file ${safeName}.klaswell.`,
+        variant: 'success',
+      });
+    },
+    [buildCurrentLessonPackage]
+  );
+
+  const handleImportLessonFile = useCallback(
+    async (file: File) => {
+      const hydrated = await hydrateKlaswellPackageBlob(file);
+      applyHydratedLessonPackage(hydrated);
+    },
+    [applyHydratedLessonPackage]
+  );
+
+  const handleLoadSavedLessonFromLibrary = useCallback(
+    async (id: string) => {
+      const record = await getSavedLessonBlob(id);
+      if (!record) {
+        throw new Error('Không tìm thấy giáo án này trong thư viện.');
+      }
+      const hydrated = await hydrateKlaswellPackageBlob(record.packageBlob);
+      applyHydratedLessonPackage(hydrated);
+    },
+    [applyHydratedLessonPackage]
+  );
+
+  const handleExportSavedLessonFromLibrary = useCallback(
+    async (id: string, title: string) => {
+      const record = await getSavedLessonBlob(id);
+      if (!record) return;
+      const safeName =
+        (title.trim() || 'bai-giang-klaswell')
+          .replace(/[^\p{L}\p{N}_-]+/gu, '-')
+          .replace(/-+/g, '-')
+          .replace(/^-|-$/g, '')
+          .toLowerCase() || 'bai-giang-klaswell';
+      triggerDownloadBlob(record.packageBlob, `${safeName}.klaswell`);
+    },
+    []
+  );
+
   const handleDownloadCurrentPng = async () => {
     if (!focusedPage || isExporting) return;
 
@@ -2530,22 +2741,6 @@ export const App: React.FC = () => {
     : localTimerState;
   const canControlTimer = !liveSession || liveSession.role === 'teacher';
   const effectiveClockOffsetMs = liveSession ? serverClockOffsetMs : 0;
-
-  const activeAudioBookmarks: AudioBookmark[] = liveSession
-    ? (liveControls.audioBookmarks ?? [])
-    : localAudioBookmarks;
-
-  const handleUpdateAudioBookmarks = useCallback(
-    (nextBookmarks: AudioBookmark[]) => {
-      if (liveSession) {
-        if (liveSession.role !== 'teacher') return;
-        sendTeacherControls({ audioBookmarks: nextBookmarks });
-      } else {
-        setLocalAudioBookmarks(nextBookmarks);
-      }
-    },
-    [liveSession, sendTeacherControls]
-  );
 
   const handleUpdateTimer = useCallback(
     (nextTimer: ClassroomTimerState) => {
@@ -3257,6 +3452,11 @@ export const App: React.FC = () => {
               ? () => setShowStudentManagerModal(true)
               : undefined
           }
+          onOpenClassOverview={
+            liveSession.role === 'teacher'
+              ? () => setShowClassOverviewModal(true)
+              : undefined
+          }
           onOpenPeerViewModal={
             liveSession.role === 'teacher'
               ? () => setShowPeerViewModal(true)
@@ -3340,6 +3540,7 @@ export const App: React.FC = () => {
               setEditingReadingPage(null);
               setShowReadingCreatorModal(true);
             }}
+            onOpenLessonLibrary={() => setShowLessonLibraryModal(true)}
             variant="onboarding"
           />
         </main>
@@ -3360,6 +3561,7 @@ export const App: React.FC = () => {
                   setEditingReadingPage(null);
                   setShowReadingCreatorModal(true);
                 }}
+                onOpenLessonLibrary={() => setShowLessonLibraryModal(true)}
                 onEnterStudentFullscreen={handleEnterStudentFullscreen}
                 onClosePanel={() => setIsTeacherDrawerOpen(false)}
                 variant="drawer"
@@ -3949,6 +4151,62 @@ export const App: React.FC = () => {
           });
         }}
         onClose={() => setShowStudentManagerModal(false)}
+      />
+
+      {/* Class Progress Matrix & Live Parallel Grid Modal */}
+      <ClassOverviewModal
+        isOpen={showClassOverviewModal}
+        pages={pages}
+        students={studentParticipantsOnly}
+        collaborationMode={liveControls.collaborationMode}
+        activeBoardKey={teacherViewedBoardKey}
+        teacherPageIndex={focusedGlobalPageIndex}
+        drawingLockedByStudent={liveControls.drawingLockedByStudent}
+        getCachedBoard={getCachedBoard}
+        subscribeBoards={subscribeBoards}
+        onJumpToStudentPage={(studentId, pageIndex) => {
+          setTeacherViewedBoardKey(studentId);
+          if (pages.length > 0) {
+            const clamped = Math.max(0, Math.min(pages.length - 1, pageIndex));
+            setLeftPageIndex(clamped);
+            setFocusedSlot('left');
+          }
+        }}
+        onAwardTrophy={(studentIds, delta = 1) =>
+          awardTrophies(studentIds, delta)
+        }
+        onToggleStudentLock={(studentId, locked) => {
+          const nextMap = applyBatchDrawingLock(
+            liveControls.drawingLockedByStudent,
+            [studentId],
+            locked
+          );
+          sendTeacherControls({ drawingLockedByStudent: nextMap });
+        }}
+        onClose={() => setShowClassOverviewModal(false)}
+      />
+
+      {/* Lesson Package (.klaswell) & Local Browser Library Modal */}
+      <LessonLibraryModal
+        isOpen={showLessonLibraryModal}
+        hasCurrentPages={pages.length > 0}
+        defaultTitle={
+          liveRoom?.title ||
+          (pages[0]?.name
+            ? pages[0].name
+                .replace(/\s*-\s*Trang\s*\d+$/i, '')
+                .replace(/\.[^.]+$/, '')
+            : 'Bài giảng Klaswell')
+        }
+        pagesCount={pages.length}
+        hasAudio={Boolean(audio)}
+        bookmarksCount={activeAudioBookmarks.length}
+        onSaveToLibrary={handleSaveLessonToLibrary}
+        onExportFile={handleExportLessonFile}
+        onImportFile={handleImportLessonFile}
+        onLoadSavedLesson={handleLoadSavedLessonFromLibrary}
+        onExportSavedLesson={handleExportSavedLessonFromLibrary}
+        onClose={() => setShowLessonLibraryModal(false)}
       />
 
       {/* Peer View & Comparison Settings Modal */}

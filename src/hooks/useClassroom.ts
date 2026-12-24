@@ -125,6 +125,22 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
   // External store for remote cursors so high-frequency pointer moves never re-render App or Canvas stages
   const cursorsMapRef = useRef<Record<string, RemoteCursorItem>>({});
   const cursorListenersRef = useRef<Set<() => void>>(new Set());
+  const boardsVersionRef = useRef<number>(0);
+  const boardListenersRef = useRef<Set<() => void>>(new Set());
+
+  const notifyBoardListeners = useCallback(() => {
+    boardsVersionRef.current += 1;
+    boardListenersRef.current.forEach((cb) => cb());
+  }, []);
+
+  const subscribeBoards = useCallback((cb: () => void) => {
+    boardListenersRef.current.add(cb);
+    return () => {
+      boardListenersRef.current.delete(cb);
+    };
+  }, []);
+
+  const getBoardsRevision = useCallback(() => boardsVersionRef.current, []);
 
   const notifyCursorListeners = useCallback(() => {
     cursorListenersRef.current.forEach((cb) => cb());
@@ -285,6 +301,7 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
           setParticipants(nextParticipants);
           setViewers(nextViewers);
           setControls(nextRoom.controls);
+          notifyBoardListeners();
           callbacksRef.current.onInitialRoomState({
             room: nextRoom,
             selfParticipantId: msg.selfParticipantId as string,
@@ -308,6 +325,7 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
           setParticipants(nextParticipants);
           setViewers(nextViewers);
           setControls(nextRoom.controls);
+          notifyBoardListeners();
           callbacksRef.current.onRoomSynced?.({
             room: nextRoom,
             selfParticipantId: msg.selfParticipantId as string,
@@ -393,6 +411,7 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
             boardsByKeyRef.current[boardKey] = {};
           }
           boardsByKeyRef.current[boardKey][pageId] = snapshot;
+          notifyBoardListeners();
           callbacksRef.current.onRemoteBoardUpdate({
             boardKey,
             pageId,
@@ -406,6 +425,7 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
           const boardKey = msg.boardKey as string;
           const pages = (msg.pages as Record<string, WorkSnapshot>) ?? {};
           boardsByKeyRef.current[boardKey] = pages;
+          notifyBoardListeners();
           callbacksRef.current.onSpotlightBoardsLoaded?.(boardKey, pages);
           return;
         }
@@ -416,6 +436,7 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
           for (const [bKey, pageMap] of Object.entries(peerBoards)) {
             boardsByKeyRef.current[bKey] = pageMap ?? {};
           }
+          notifyBoardListeners();
           callbacksRef.current.onPeerBoardsLoaded?.(peerBoards);
           return;
         }
@@ -599,6 +620,7 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
         boardsByKeyRef.current[boardKey] = {};
       }
       boardsByKeyRef.current[boardKey][pageId] = snapshot;
+      notifyBoardListeners();
       sendMessage({
         type: 'board_update',
         boardKey,
@@ -814,6 +836,8 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
     lowerStudentHands,
     subscribeCursors,
     getCursorsSnapshot,
+    subscribeBoards,
+    getBoardsRevision,
     getCachedBoard,
   };
 }
