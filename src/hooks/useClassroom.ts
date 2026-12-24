@@ -86,6 +86,7 @@ const DEFAULT_CONTROLS: RoomControls = {
   allowHistoryOnRestrictedTools: false,
   allowClearOnRestrictedTools: false,
   timer: DEFAULT_TIMER_STATE,
+  audioBookmarks: [],
 };
 
 export function useClassroom(callbacks: UseClassroomCallbacks) {

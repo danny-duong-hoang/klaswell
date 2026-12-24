@@ -95,7 +95,7 @@ textarea {
 
 .header-audio-slot {
   flex: 1 1 260px;
-  max-width: 460px;
+  max-width: 530px;
   display: flex;
   justify-content: center;
 }
@@ -7923,4 +7923,273 @@ textarea {
     opacity: 1;
     transform: translate(-50%, 0) scale(1);
   }
+}
+
+/* --- Audio Timestamp Bookmarks --- */
+.audio-slider-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 80px;
+  display: flex;
+  align-items: center;
+}
+
+.audio-slider-wrap .audio-slider {
+  width: 100%;
+}
+
+.audio-bookmark-marker {
+  position: absolute;
+  top: 50%;
+  width: 9px;
+  height: 9px;
+  margin-left: -4.5px;
+  margin-top: -11px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1.5px solid #ffffff;
+  background: #f59e0b;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.35);
+  cursor: pointer;
+  z-index: 2;
+  transition: transform 0.12s ease, background-color 0.12s ease;
+}
+
+.audio-bookmark-marker:hover:not(:disabled),
+.audio-bookmark-marker.is-active {
+  transform: scale(1.3);
+  background: #d97706;
+}
+
+.audio-bookmark-marker:disabled {
+  cursor: default;
+}
+
+.audio-bookmarks-wrap {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.audio-bookmark-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 9px;
+  border-radius: 999px;
+  border: 1.5px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-size: 0.77rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.audio-bookmark-toggle-btn:hover,
+.audio-bookmark-toggle-btn.is-open {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+
+.audio-bookmark-toggle-btn.has-bookmarks {
+  border-color: #fcd34d;
+  background: #fffbeb;
+  color: #92400e;
+}
+
+.audio-bookmarks-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: min(330px, calc(100vw - 24px));
+  padding: 10px;
+  border-radius: 14px;
+  background: #ffffff;
+  border: 1.5px solid #cbd5e1;
+  box-shadow: 0 16px 36px rgba(15, 23, 42, 0.2);
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.audio-bookmarks-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.84rem;
+  color: #0f172a;
+}
+
+.audio-bookmarks-popover-head span {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 0.75rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.audio-bookmark-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.audio-bookmark-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.audio-bookmark-input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1.5px solid #cbd5e1;
+  font-size: 0.81rem;
+  color: #0f172a;
+}
+
+.audio-bookmark-input:focus {
+  outline: none;
+  border-color: var(--brand-blue);
+}
+
+.audio-bookmark-add-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: none;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.audio-bookmark-add-btn:hover {
+  background: #1d4ed8;
+}
+
+.audio-bookmark-presets {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.audio-bookmark-preset-chip {
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.audio-bookmark-preset-chip:hover {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+
+.audio-bookmark-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.audio-bookmark-empty {
+  padding: 10px 8px;
+  text-align: center;
+  font-size: 0.78rem;
+  color: #64748b;
+}
+
+.audio-bookmark-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px;
+  border-radius: 9px;
+}
+
+.audio-bookmark-row.is-active {
+  background: #fffbeb;
+}
+
+.audio-bookmark-jump-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 5px 7px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: #0f172a;
+  text-align: left;
+  cursor: pointer;
+}
+
+.audio-bookmark-jump-btn:hover:not(:disabled) {
+  background: #f1f5f9;
+}
+
+.audio-bookmark-jump-btn:disabled {
+  cursor: default;
+  opacity: 0.72;
+}
+
+.audio-bookmark-time-pill {
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 0.74rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.audio-bookmark-label-text {
+  font-size: 0.81rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.audio-bookmark-del-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.audio-bookmark-del-btn:hover {
+  background: #fef2f2;
+  color: #dc2626;
 }

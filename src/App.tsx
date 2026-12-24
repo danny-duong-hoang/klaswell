@@ -103,6 +103,7 @@ import {
 import type {
   AppSettings,
   AudioAsset,
+  AudioBookmark,
   ClassroomTimerState,
   CollaborationMode,
   ColourOption,
@@ -316,6 +317,10 @@ export const App: React.FC = () => {
   const [isSyncingAssets, setIsSyncingAssets] = useState<boolean>(false);
   const [localTimerState, setLocalTimerState] =
     useState<ClassroomTimerState>(DEFAULT_TIMER_STATE);
+  const [localAudioBookmarks, setLocalAudioBookmarks] = useState<
+    AudioBookmark[]
+  >([]);
+  const pendingCreateBookmarksRef = useRef<AudioBookmark[] | null>(null);
 
   const lastSyncedJsonRef = useRef<Record<string, string>>({});
   const lastLoadedAssetsVersionRef = useRef<number>(0);
@@ -526,6 +531,8 @@ export const App: React.FC = () => {
       const rawInitialSnapshots = boardsByKey[initialBoardKey] ?? {};
       const pendingPreRoom = pendingCreateRoomSnapshotsRef.current;
       pendingCreateRoomSnapshotsRef.current = null;
+      const pendingPreBookmarks = pendingCreateBookmarksRef.current;
+      pendingCreateBookmarksRef.current = null;
 
       const isSameRoomReconnect =
         connectedRoomCodeRef.current === initialRoom.code &&
@@ -540,6 +547,15 @@ export const App: React.FC = () => {
         lastSyncedJsonRef.current = {};
         prevActiveBoardKeyRef.current = initialBoardKey;
         replaceAllPageSnapshots(pendingPreRoom, initialBoardKey);
+      }
+      if (
+        selfRole === 'teacher' &&
+        pendingPreBookmarks &&
+        pendingPreBookmarks.length > 0 &&
+        (!initialRoom.controls.audioBookmarks ||
+          initialRoom.controls.audioBookmarks.length === 0)
+      ) {
+        sendTeacherControls({ audioBookmarks: pendingPreBookmarks });
       } else if (isSameRoomReconnect) {
         // Reconnecting to the exact same room & board: merge remote snapshots without losing active typing or dirty local work
         const pageIds = new Set<string>([
@@ -1623,8 +1639,11 @@ export const App: React.FC = () => {
     setAudio(null);
     if (liveSession?.role === 'teacher') {
       setHasLocalUnsyncedAssets(true);
+      sendTeacherControls({ audioBookmarks: [] });
+    } else {
+      setLocalAudioBookmarks([]);
     }
-  }, [liveSession?.role]);
+  }, [liveSession?.role, sendTeacherControls]);
 
   const handleSelectActivePage = useCallback(
     (nextIndex: number) => {
@@ -2272,6 +2291,8 @@ export const App: React.FC = () => {
         }
         pendingCreateRoomSnapshotsRef.current =
           Object.keys(preRoomSnapshots).length > 0 ? preRoomSnapshots : null;
+        pendingCreateBookmarksRef.current =
+          localAudioBookmarks.length > 0 ? localAudioBookmarks : null;
 
         const initialBoardKey =
           params.collaborationMode === 'shared' ? 'shared' : 'teacher';
@@ -2312,7 +2333,7 @@ export const App: React.FC = () => {
         setLiveBusyStatus(null);
       }
     },
-    [pages, audio, historiesByPage, connectToRoom]
+    [pages, audio, historiesByPage, localAudioBookmarks, connectToRoom]
   );
 
   const handleJoinLiveRoom = useCallback(
@@ -2509,6 +2530,22 @@ export const App: React.FC = () => {
     : localTimerState;
   const canControlTimer = !liveSession || liveSession.role === 'teacher';
   const effectiveClockOffsetMs = liveSession ? serverClockOffsetMs : 0;
+
+  const activeAudioBookmarks: AudioBookmark[] = liveSession
+    ? (liveControls.audioBookmarks ?? [])
+    : localAudioBookmarks;
+
+  const handleUpdateAudioBookmarks = useCallback(
+    (nextBookmarks: AudioBookmark[]) => {
+      if (liveSession) {
+        if (liveSession.role !== 'teacher') return;
+        sendTeacherControls({ audioBookmarks: nextBookmarks });
+      } else {
+        setLocalAudioBookmarks(nextBookmarks);
+      }
+    },
+    [liveSession, sendTeacherControls]
+  );
 
   const handleUpdateTimer = useCallback(
     (nextTimer: ClassroomTimerState) => {
@@ -2907,6 +2944,9 @@ export const App: React.FC = () => {
                 isTeacherHost={!liveSession || liveSession.role === 'teacher'}
                 remotePlayback={liveRoom?.audioPlayback ?? null}
                 onBroadcastAudioSync={sendAudioSync}
+                bookmarks={activeAudioBookmarks}
+                canEditBookmarks={!liveSession || liveSession.role === 'teacher'}
+                onChangeBookmarks={handleUpdateAudioBookmarks}
               />
             </div>
           )}
@@ -3055,6 +3095,9 @@ export const App: React.FC = () => {
                 isTeacherHost={!liveSession || liveSession.role === 'teacher'}
                 remotePlayback={liveRoom?.audioPlayback ?? null}
                 onBroadcastAudioSync={sendAudioSync}
+                bookmarks={activeAudioBookmarks}
+                canEditBookmarks={!liveSession || liveSession.role === 'teacher'}
+                onChangeBookmarks={handleUpdateAudioBookmarks}
               />
             </div>
           </div>

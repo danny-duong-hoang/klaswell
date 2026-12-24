@@ -53,6 +53,13 @@ export interface RoomControls {
   allowHistoryOnRestrictedTools?: boolean;
   allowClearOnRestrictedTools?: boolean;
   timer?: ClassroomTimerState;
+  audioBookmarks?: AudioBookmark[];
+}
+
+export interface AudioBookmark {
+  id: string;
+  timeSec: number;
+  label: string;
 }
 
 export interface AudioPlaybackState {
@@ -185,6 +192,7 @@ const DEFAULT_CONTROLS: RoomControls = {
   allowHistoryOnRestrictedTools: false,
   allowClearOnRestrictedTools: false,
   timer: DEFAULT_TIMER_STATE,
+  audioBookmarks: [],
 };
 
 const DEFAULT_AUDIO_PLAYBACK: AudioPlaybackState = {
@@ -2694,6 +2702,41 @@ export class ClassroomRoom extends DurableObject<Env> {
                 };
               })()
             : (current.timer ?? DEFAULT_TIMER_STATE),
+        audioBookmarks: Array.isArray(patch.audioBookmarks)
+          ? (() => {
+              const seenIds = new Set<string>();
+              const cleaned: AudioBookmark[] = [];
+              for (const item of patch.audioBookmarks) {
+                if (!item || typeof item !== 'object' || Array.isArray(item)) {
+                  continue;
+                }
+                const obj = item as Partial<AudioBookmark>;
+                const id =
+                  typeof obj.id === 'string' && obj.id.trim().length > 0
+                    ? obj.id.trim().slice(0, 64)
+                    : '';
+                if (!id || seenIds.has(id)) continue;
+                if (
+                  typeof obj.timeSec !== 'number' ||
+                  !Number.isFinite(obj.timeSec) ||
+                  obj.timeSec < 0
+                ) {
+                  continue;
+                }
+                const timeSec = Math.round(obj.timeSec * 10) / 10;
+                const rawLabel =
+                  typeof obj.label === 'string' ? obj.label.trim() : '';
+                const label = (rawLabel || `Mốc ${Math.floor(timeSec)}s`).slice(
+                  0,
+                  40
+                );
+                seenIds.add(id);
+                cleaned.push({ id, timeSec, label });
+                if (cleaned.length >= 40) break;
+              }
+              return cleaned.sort((a, b) => a.timeSec - b.timeSec);
+            })()
+          : (current.audioBookmarks ?? []),
       };
 
       this.sql.exec(

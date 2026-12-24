@@ -259,6 +259,15 @@ export interface RoomControls {
   allowClearOnRestrictedTools?: boolean;
   /** Optional synchronized classroom timer (countdown / stopwatch) */
   timer?: ClassroomTimerState;
+  /** Optional timestamp bookmarks for Listening audio navigation */
+  audioBookmarks?: AudioBookmark[];
+}
+
+export interface AudioBookmark {
+  id: string;
+  /** Timestamp in seconds */
+  timeSec: number;
+  label: string;
 }
 
 export type TimerMode = 'countdown' | 'countup';
