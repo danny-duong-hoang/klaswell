@@ -16,6 +16,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { AdminPortal } from './components/AdminPortal';
 import { AudioPlayerBar } from './components/AudioPlayerBar';
 import { ClassroomDashboard } from './components/ClassroomDashboard';
 import { ClassroomTimerWidget } from './components/ClassroomTimerWidget';
@@ -76,6 +77,11 @@ import {
   getTeacherViewingMyBoardInfo,
   resolveViewersForBoard,
 } from './utils/presenceLogic';
+import {
+  buildUrlForRoute,
+  resolveRouteFromLocation,
+  type AppRoute,
+} from './utils/routeLogic';
 import type {
   AppSettings,
   AudioAsset,
@@ -220,12 +226,15 @@ export const App: React.FC = () => {
   const [isExporting, setIsExporting] = useState<boolean>(false);
 
   // Live Classroom states
-  const [isDashboardView, setIsDashboardView] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    const cleanPath = window.location.pathname.replace(/\/+$/, '');
-    const viewParam = new URLSearchParams(window.location.search).get('view');
-    return cleanPath === '/dashboard' || viewParam === 'dashboard';
+  const [appRoute, setAppRoute] = useState<AppRoute>(() => {
+    if (typeof window === 'undefined') return 'workspace';
+    return resolveRouteFromLocation(
+      window.location.pathname,
+      window.location.search
+    );
   });
+  const isDashboardView = appRoute === 'dashboard';
+  const isAdminView = appRoute === 'admin';
   const [teacherAccount, setTeacherAccount] = useState<TeacherAccount | null>(
     null
   );
@@ -673,13 +682,14 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  // Sync browser Back/Forward with /dashboard route
+  // Sync browser Back/Forward with /, /dashboard, /admin routes
   useEffect(() => {
     const onPopState = () => {
-      const cleanPath = window.location.pathname.replace(/\/+$/, '');
-      const viewParam = new URLSearchParams(window.location.search).get('view');
-      setIsDashboardView(
-        cleanPath === '/dashboard' || viewParam === 'dashboard'
+      setAppRoute(
+        resolveRouteFromLocation(
+          window.location.pathname,
+          window.location.search
+        )
       );
     };
     window.addEventListener('popstate', onPopState);
@@ -698,11 +708,14 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    const cleanPath = window.location.pathname.replace(/\/+$/, '');
-    const params = new URLSearchParams(window.location.search);
-    if (cleanPath === '/dashboard' || params.get('view') === 'dashboard') {
+    const currentRoute = resolveRouteFromLocation(
+      window.location.pathname,
+      window.location.search
+    );
+    if (currentRoute !== 'workspace') {
       return;
     }
+    const params = new URLSearchParams(window.location.search);
     const roomParam = params.get('room');
     if (!roomParam) return;
     const cleanCode = roomParam.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -2091,7 +2104,7 @@ export const App: React.FC = () => {
         justEnteredRoomFromModalRef.current = true;
 
         setIsTeacherDrawerOpen(false);
-        setIsDashboardView(false);
+        setAppRoute('workspace');
         connectToRoom({
           code: joined.room.code,
           role: 'student',
@@ -2476,26 +2489,30 @@ export const App: React.FC = () => {
     );
   };
 
+  const navigateToRoute = useCallback(
+    (nextRoute: AppRoute, roomCodeOverride?: string | null) => {
+      setAppRoute(nextRoute);
+      const nextUrl = buildUrlForRoute(
+        window.location.href,
+        nextRoute,
+        roomCodeOverride !== undefined ? roomCodeOverride : liveSession?.code
+      );
+      window.history.pushState({}, '', nextUrl);
+    },
+    [liveSession?.code]
+  );
+
   const handleOpenDashboard = useCallback(() => {
-    setIsDashboardView(true);
-    const nextUrl = new URL(window.location.href);
-    nextUrl.pathname = '/dashboard';
-    nextUrl.searchParams.delete('view');
-    window.history.pushState({}, '', nextUrl.toString());
-  }, []);
+    navigateToRoute('dashboard');
+  }, [navigateToRoute]);
+
+  const handleOpenAdminPortal = useCallback(() => {
+    navigateToRoute('admin');
+  }, [navigateToRoute]);
 
   const handleCloseDashboard = useCallback(() => {
-    setIsDashboardView(false);
-    const nextUrl = new URL(window.location.href);
-    nextUrl.pathname = '/';
-    nextUrl.searchParams.delete('view');
-    if (liveSession?.code) {
-      nextUrl.searchParams.set('room', liveSession.code);
-    } else {
-      nextUrl.searchParams.delete('room');
-    }
-    window.history.pushState({}, '', nextUrl.toString());
-  }, [liveSession?.code]);
+    navigateToRoute('workspace');
+  }, [navigateToRoute]);
 
   const handleEnterRoomFromDashboard = useCallback(
     (params: { code: string; teacherName: string; teacherToken: string }) => {
@@ -2503,13 +2520,7 @@ export const App: React.FC = () => {
       setTeacherLocalLaser({ active: false, pageId: null, x: 0, y: 0 });
       setHasLocalUnsyncedAssets(false);
       forceReloadRoomAssetsRef.current = true;
-      setIsDashboardView(false);
-
-      const nextUrl = new URL(window.location.href);
-      nextUrl.pathname = '/';
-      nextUrl.searchParams.delete('view');
-      nextUrl.searchParams.set('room', params.code);
-      window.history.pushState({}, '', nextUrl.toString());
+      navigateToRoute('workspace', params.code);
 
       connectToRoom({
         code: params.code,
@@ -2519,7 +2530,7 @@ export const App: React.FC = () => {
         teacherToken: params.teacherToken,
       });
     },
-    [connectToRoom]
+    [connectToRoom, navigateToRoute]
   );
 
   const handleSaveReadingPages = useCallback(
@@ -2584,6 +2595,18 @@ export const App: React.FC = () => {
 
   const leftPage = visiblePages[safeLeftIndex] ?? null;
   const rightPage = visiblePages[safeRightIndex] ?? null;
+
+  if (isAdminView) {
+    return (
+      <AdminPortal
+        currentRoomCode={liveSession?.code ?? null}
+        onNavigateWorkspace={() => navigateToRoute('workspace')}
+        onNavigateDashboard={() => navigateToRoute('dashboard')}
+        onEnterRoomAsTeacher={handleEnterRoomFromDashboard}
+        onCurrentRoomDeleted={() => handleLeaveLiveRoom()}
+      />
+    );
+  }
 
   return (
     <div
@@ -2916,6 +2939,7 @@ export const App: React.FC = () => {
             setTeacherAuthInitialMode(mode);
             setShowTeacherAuthModal(true);
           }}
+          onOpenAdminPortal={handleOpenAdminPortal}
           onBackToWorkspace={handleCloseDashboard}
           onOpenCreateRoom={() => {
             justEnteredRoomFromModalRef.current = false;
@@ -3543,7 +3567,7 @@ export const App: React.FC = () => {
           setShowLiveModal(false);
           if (justEnteredRoomFromModalRef.current) {
             justEnteredRoomFromModalRef.current = false;
-            setIsDashboardView(false);
+            navigateToRoute('workspace');
           }
         }}
       />
