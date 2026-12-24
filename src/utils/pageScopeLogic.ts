@@ -62,3 +62,23 @@ export function mapGlobalPageIndexToVisibleIndex(
   if (!target) return -1;
   return visiblePages.findIndex((p) => p.id === target.id);
 }
+
+/**
+ * Resolves navigation & 1/2-page split-view lock flags for a participant.
+ * - `pageLock` locks both page navigation and split-view changes.
+ * - `followTeacher` locks 1/2-page split-view toggling & swapping so the student's
+ *   page layout stays strictly aligned with the teacher's view.
+ */
+export function resolveStudentNavigationLocks(
+  role: LiveRole | null | undefined,
+  controls: { pageLock?: boolean; followTeacher?: boolean }
+): { isPageLocked: boolean; isSplitViewLocked: boolean } {
+  if (role !== 'student') {
+    return { isPageLocked: false, isSplitViewLocked: false };
+  }
+  const isPageLocked = Boolean(controls.pageLock);
+  const isSplitViewLocked = Boolean(
+    controls.pageLock || controls.followTeacher
+  );
+  return { isPageLocked, isSplitViewLocked };
+}

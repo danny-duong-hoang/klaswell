@@ -58,6 +58,7 @@ import {
 import {
   filterVisiblePagesForRole,
   mapGlobalPageIndexToVisibleIndex,
+  resolveStudentNavigationLocks,
 } from './utils/pageScopeLogic';
 import {
   getPeerDisplayLabel,
@@ -909,15 +910,20 @@ export const App: React.FC = () => {
     if (mappedLeft >= 0) {
       setLeftPageIndex(mappedLeft);
     }
-    if (liveControls.isSplitView && visiblePages.length > 1) {
-      if (mappedRight >= 0) {
-        setRightPageIndex(mappedRight);
+    const desiredSplitView = Boolean(
+      liveControls.isSplitView &&
+        visiblePages.length > 1 &&
+        mappedLeft >= 0 &&
+        mappedRight >= 0
+    );
+    if (desiredSplitView) {
+      setRightPageIndex(mappedRight);
+    }
+    if (isSplitView !== desiredSplitView) {
+      setIsSplitView(desiredSplitView);
+      if (!desiredSplitView) {
+        setFocusedSlot('left');
       }
-      if (mappedLeft >= 0 && mappedRight >= 0) {
-        setIsSplitView(true);
-      }
-    } else if (mappedLeft >= 0) {
-      setIsSplitView(false);
     }
   }, [
     liveSession?.role,
@@ -925,6 +931,7 @@ export const App: React.FC = () => {
     visiblePages,
     leftPageIndex,
     rightPageIndex,
+    isSplitView,
     liveControls.followTeacher,
     liveControls.activeLeftIndex,
     liveControls.activeRightIndex,
@@ -1013,9 +1020,8 @@ export const App: React.FC = () => {
 
   const isStageReadOnly = peerAccess.isReadOnly;
 
-  const isStudentPageLocked = Boolean(
-    liveSession?.role === 'student' && liveControls.pageLock
-  );
+  const { isPageLocked: isStudentPageLocked, isSplitViewLocked: isStudentSplitLocked } =
+    resolveStudentNavigationLocks(liveSession?.role, liveControls);
 
   const isIndividuallyDrawingLocked = Boolean(
     liveSession?.role === 'student' &&
@@ -1559,7 +1565,7 @@ export const App: React.FC = () => {
   );
 
   const handleSwapSplitPages = useCallback(() => {
-    if (isStudentPageLocked || visiblePages.length <= 1 || !isSplitView) return;
+    if (isStudentSplitLocked || visiblePages.length <= 1 || !isSplitView) return;
     clearSelectionAndFlush();
     const prevLeft = safeLeftIndex;
     const prevRight = safeRightIndex;
@@ -1569,7 +1575,7 @@ export const App: React.FC = () => {
     setRightZoomFactor(leftZoomFactor);
     setFocusedSlot((prev) => (prev === 'left' ? 'right' : 'left'));
   }, [
-    isStudentPageLocked,
+    isStudentSplitLocked,
     visiblePages.length,
     isSplitView,
     safeRightIndex,
@@ -1610,7 +1616,7 @@ export const App: React.FC = () => {
   );
 
   const handleToggleSplitView = useCallback(() => {
-    if (isStudentPageLocked || visiblePages.length <= 1) return;
+    if (isStudentSplitLocked || visiblePages.length <= 1) return;
     clearSelectionAndFlush();
     setIsSplitView((prev) => {
       const next = !prev;
@@ -1634,7 +1640,7 @@ export const App: React.FC = () => {
       return next;
     });
   }, [
-    isStudentPageLocked,
+    isStudentSplitLocked,
     visiblePages.length,
     safeLeftIndex,
     safeRightIndex,
@@ -3203,6 +3209,7 @@ export const App: React.FC = () => {
             isTeacherModeOpen={isTeacherDrawerOpen}
             isStudentFullscreen={isStudentFullscreen}
             isPageLocked={isStudentPageLocked}
+            isSplitViewLocked={isStudentSplitLocked}
             pageHasWork={pageHasWork}
             onSelectActivePage={handleSelectActivePage}
             onSelectCompanionPage={handleSelectCompanionPage}

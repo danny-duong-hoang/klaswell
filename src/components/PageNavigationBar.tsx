@@ -34,6 +34,7 @@ interface PageNavigationBarProps {
   isTeacherModeOpen: boolean;
   isStudentFullscreen: boolean;
   isPageLocked?: boolean;
+  isSplitViewLocked?: boolean;
   pageHasWork: (pageId: string) => boolean;
   onSelectActivePage: (index: number) => void;
   onSelectCompanionPage: (index: number) => void;
@@ -58,6 +59,7 @@ export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
   isTeacherModeOpen,
   isStudentFullscreen,
   isPageLocked = false,
+  isSplitViewLocked = false,
   pageHasWork,
   onSelectActivePage,
   onSelectCompanionPage,
@@ -188,9 +190,13 @@ export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
             type="button"
             className={`split-view-btn ${isSplitView ? 'is-active' : ''}`}
             data-testid="btn-split-view"
-            disabled={isPageLocked}
+            disabled={isPageLocked || isSplitViewLocked}
             onClick={onToggleSplitView}
-            title="View two pages side by side"
+            title={
+              isPageLocked || isSplitViewLocked
+                ? 'Đang khóa chế độ 1 / 2 trang theo giáo viên'
+                : 'View two pages side by side'
+            }
           >
             {isSplitView ? <Columns2 size={16} /> : <Square size={15} />}
             <span>{isSplitView ? '2 Pages: ON' : '2 Pages'}</span>
@@ -263,9 +269,13 @@ export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
                   type="button"
                   className="swap-split-btn"
                   data-testid="btn-swap-split-pages"
-                  disabled={isPageLocked}
+                  disabled={isPageLocked || isSplitViewLocked}
                   onClick={onSwapSplitPages}
-                  title="Đổi vị trí trang bên trái và bên phải"
+                  title={
+                    isPageLocked || isSplitViewLocked
+                      ? 'Đang khóa bố cục trang theo giáo viên'
+                      : 'Đổi vị trí trang bên trái và bên phải'
+                  }
                   aria-label="Swap left and right pages"
                 >
                   <ArrowLeftRight size={14} />

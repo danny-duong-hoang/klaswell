@@ -804,8 +804,13 @@ textarea {
   cursor: pointer;
 }
 
-.split-view-btn:hover {
+.split-view-btn:hover:not(:disabled) {
   background: #e0e7ff;
+}
+
+.split-view-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .split-view-btn.is-active {
@@ -831,6 +836,11 @@ textarea {
   background: #ffffff;
   color: #334155;
   cursor: pointer;
+}
+
+.swap-split-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .swap-split-btn:hover:not(:disabled) {

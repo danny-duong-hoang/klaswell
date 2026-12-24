@@ -4,6 +4,7 @@ import {
   filterVisiblePagesForRole,
   mapGlobalPageIndexToVisibleIndex,
   normalizeAllowedPageIds,
+  resolveStudentNavigationLocks,
 } from '../utils/pageScopeLogic';
 
 const PAGES = [
@@ -68,5 +69,35 @@ describe('Student allowed page scope logic', () => {
     expect(mapGlobalPageIndexToVisibleIndex(PAGES, visible, 2)).toBe(-1); // page-3 hidden
     expect(mapGlobalPageIndexToVisibleIndex(PAGES, visible, 3)).toBe(1); // page-4 -> visible[1]
     expect(mapGlobalPageIndexToVisibleIndex(PAGES, [], 1)).toBe(-1);
+  });
+
+  it('locks student 1/2-page split-view toggle when followTeacher or pageLock is enabled', () => {
+    expect(
+      resolveStudentNavigationLocks('teacher', {
+        pageLock: true,
+        followTeacher: true,
+      })
+    ).toEqual({ isPageLocked: false, isSplitViewLocked: false });
+
+    expect(
+      resolveStudentNavigationLocks('student', {
+        pageLock: false,
+        followTeacher: false,
+      })
+    ).toEqual({ isPageLocked: false, isSplitViewLocked: false });
+
+    expect(
+      resolveStudentNavigationLocks('student', {
+        pageLock: false,
+        followTeacher: true,
+      })
+    ).toEqual({ isPageLocked: false, isSplitViewLocked: true });
+
+    expect(
+      resolveStudentNavigationLocks('student', {
+        pageLock: true,
+        followTeacher: false,
+      })
+    ).toEqual({ isPageLocked: true, isSplitViewLocked: true });
   });
 });
