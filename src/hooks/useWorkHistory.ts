@@ -227,6 +227,8 @@ function snapshotsEqual(a: WorkSnapshot, b: WorkSnapshot): boolean {
   for (let i = 0; i < a.texts.length; i++) {
     const ta = a.texts[i];
     const tb = b.texts[i];
+    const spansA = ta.colorSpans ?? [];
+    const spansB = tb.colorSpans ?? [];
     if (
       ta.id !== tb.id ||
       ta.x !== tb.x ||
@@ -238,9 +240,20 @@ function snapshotsEqual(a: WorkSnapshot, b: WorkSnapshot): boolean {
       (ta.boxWidth ?? null) !== (tb.boxWidth ?? null) ||
       (ta.align ?? 'left') !== (tb.align ?? 'left') ||
       Boolean(ta.italic) !== Boolean(tb.italic) ||
-      Boolean(ta.underline) !== Boolean(tb.underline)
+      Boolean(ta.underline) !== Boolean(tb.underline) ||
+      (ta.lineHeight ?? null) !== (tb.lineHeight ?? null) ||
+      spansA.length !== spansB.length
     ) {
       return false;
+    }
+    for (let s = 0; s < spansA.length; s++) {
+      if (
+        spansA[s].start !== spansB[s].start ||
+        spansA[s].end !== spansB[s].end ||
+        spansA[s].color !== spansB[s].color
+      ) {
+        return false;
+      }
     }
   }
   const annA = a.textAnnotations ?? [];

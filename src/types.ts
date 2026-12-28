@@ -93,6 +93,15 @@ export interface StampItem {
 
 export type TextAlign = 'left' | 'center' | 'right';
 
+export interface TextColorSpan {
+  /** Inclusive UTF-16 start index inside TextItem.text */
+  start: number;
+  /** Exclusive UTF-16 end index inside TextItem.text */
+  end: number;
+  /** Solid ink colour hex for this slice */
+  color: string;
+}
+
 export interface TextItem {
   id: string;
   /** Left anchor X (or center X if isLetterBox) in natural worksheet image pixels */
@@ -116,6 +125,8 @@ export interface TextItem {
   underline?: boolean;
   /** Line height multiplier (defaults to WORKSHEET_LINE_HEIGHT = 1.25) */
   lineHeight?: number;
+  /** Optional inline substring colour overrides */
+  colorSpans?: TextColorSpan[];
 }
 
 export type TextAnnotationKind = 'highlight' | 'underline' | 'vocab';

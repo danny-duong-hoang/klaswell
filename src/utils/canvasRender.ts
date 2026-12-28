@@ -21,8 +21,10 @@ import {
   buildCanvasFont,
   computeAutoMaxTextBoxWidth,
   getAlignedTextX,
+  getTextColorSegments,
   normalizeTextLineHeight,
-  wrapTextToWidth,
+  sliceSegmentsForRange,
+  wrapTextRangesToWidth,
 } from './textLayout';
 
 export type LockedAxis = 'x' | 'y';
@@ -300,33 +302,58 @@ export function drawTextItemsToCanvas(
           ? computeAutoMaxTextBoxWidth(item.x, naturalWidth)
           : Number.POSITIVE_INFINITY;
 
-    const lines = Number.isFinite(wrapWidth)
-      ? wrapTextToWidth(item.text, wrapWidth, (s) => ctx.measureText(s).width)
-      : item.text.split('\n');
+    const lineRanges = wrapTextRangesToWidth(
+      item.text,
+      wrapWidth,
+      (s) => ctx.measureText(s).width
+    );
+    const segments = getTextColorSegments(
+      item.text,
+      item.color,
+      item.colorSpans
+    );
 
     const drawX = item.isLetterBox
       ? item.x
       : getAlignedTextX(item.x, item.boxWidth, align);
 
-    lines.forEach((line, index) => {
-      const baselineY = item.y + index * lineHeightPx + halfLeading + ascent;
-      ctx.fillText(line, drawX, baselineY);
+    ctx.textAlign = 'left';
 
-      if (!item.isLetterBox && item.underline && line.length > 0) {
-        const lineW = ctx.measureText(line).width;
-        const startX =
-          align === 'center'
-            ? drawX - lineW / 2
-            : align === 'right'
-              ? drawX - lineW
-              : drawX;
-        const underlineY = baselineY + Math.max(2, item.fontSize * 0.14);
-        ctx.strokeStyle = item.color;
-        ctx.lineWidth = Math.max(1.5, item.fontSize * 0.075);
-        ctx.beginPath();
-        ctx.moveTo(startX, underlineY);
-        ctx.lineTo(startX + lineW, underlineY);
-        ctx.stroke();
+    lineRanges.forEach((lineRange, index) => {
+      const baselineY = item.y + index * lineHeightPx + halfLeading + ascent;
+      const lineW = ctx.measureText(lineRange.text).width;
+      const lineStartX =
+        align === 'center'
+          ? drawX - lineW / 2
+          : align === 'right'
+            ? drawX - lineW
+            : drawX;
+
+      const lineSegs = sliceSegmentsForRange(
+        segments,
+        lineRange.start,
+        lineRange.end
+      );
+      let drawnPrefix = '';
+      for (const seg of lineSegs) {
+        const segX = lineStartX + ctx.measureText(drawnPrefix).width;
+        const nextPrefix = drawnPrefix + seg.text;
+        const segEndX = lineStartX + ctx.measureText(nextPrefix).width;
+
+        ctx.fillStyle = seg.color;
+        ctx.fillText(seg.text, segX, baselineY);
+
+        if (!item.isLetterBox && item.underline && seg.text.length > 0) {
+          const underlineY = baselineY + Math.max(2, item.fontSize * 0.14);
+          ctx.strokeStyle = seg.color;
+          ctx.lineWidth = Math.max(1.5, item.fontSize * 0.075);
+          ctx.beginPath();
+          ctx.moveTo(segX, underlineY);
+          ctx.lineTo(segEndX, underlineY);
+          ctx.stroke();
+        }
+
+        drawnPrefix = nextPrefix;
       }
     });
 

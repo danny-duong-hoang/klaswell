@@ -60,9 +60,13 @@ import {
   MIN_TEXT_BOX_WIDTH,
   MIN_TEXT_LINE_HEIGHT,
   TEXT_LINE_HEIGHT_PRESETS,
+  applyColorToTextRange,
   clampTextBoxWidth,
   computeAutoMaxTextBoxWidth,
+  getColorAtTextOffset,
+  getTextColorSegments,
   normalizeTextLineHeight,
+  shiftTextColorSpansOnEdit,
 } from '../utils/textLayout';
 import { buildCustomColourOption, normalizeHex } from '../utils/colorUtils';
 
@@ -87,6 +91,12 @@ interface WorksheetStageProps {
   onChangeDefaultTextLineHeight?: (nextLineHeight: number) => void;
   recentCustomColours?: ColourOption[];
   onCommitCustomColour?: (colour: ColourOption) => void;
+  activeTextSelection?: { textId: string; start: number; end: number } | null;
+  onTextSelectionChange?: (
+    selection: { textId: string; start: number; end: number } | null
+  ) => void;
+  activeTextTypingColor?: string | null;
+  onChangeActiveTextTypingColor?: (color: string | null) => void;
   zoomFactor: number;
   snapshot: WorkSnapshot;
   selectedEntity: SelectedEntity;
@@ -263,6 +273,10 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
   onChangeDefaultTextLineHeight,
   recentCustomColours = [],
   onCommitCustomColour,
+  activeTextSelection,
+  onTextSelectionChange,
+  activeTextTypingColor,
+  onChangeActiveTextTypingColor,
   zoomFactor,
   snapshot,
   selectedEntity,
@@ -338,6 +352,45 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
     itemId: string;
     panel: 'color' | 'line-height';
   } | null>(null);
+  const [localTextSelection, setLocalTextSelection] = useState<{
+    textId: string;
+    start: number;
+    end: number;
+  } | null>(null);
+  const [localTypingColor, setLocalTypingColor] = useState<string | null>(null);
+  const [colorApplyScope, setColorApplyScope] = useState<
+    'auto' | 'whole' | 'next'
+  >('auto');
+
+  const currentTextSelection =
+    activeTextSelection !== undefined
+      ? activeTextSelection
+      : localTextSelection;
+  const setCurrentTextSelection = useCallback(
+    (next: { textId: string; start: number; end: number } | null) => {
+      if (onTextSelectionChange) {
+        onTextSelectionChange(next);
+      } else {
+        setLocalTextSelection(next);
+      }
+    },
+    [onTextSelectionChange]
+  );
+
+  const currentTypingColor =
+    activeTextTypingColor !== undefined
+      ? activeTextTypingColor
+      : localTypingColor;
+  const setCurrentTypingColor = useCallback(
+    (next: string | null) => {
+      if (onChangeActiveTextTypingColor) {
+        onChangeActiveTextTypingColor(next);
+      } else {
+        setLocalTypingColor(next);
+      }
+    },
+    [onChangeActiveTextTypingColor]
+  );
 
   // Dragging existing vector objects & panning
   const dragTextRef = useRef<DragTextState | null>(null);
@@ -607,10 +660,18 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
     }
   }, [activeTool, onAddStroke]);
 
-  // Close per-text-box popover when switching page, selection, or edit mode
+  // Close per-text-box popover & reset selection/typing state when switching page, selection, or edit mode
   useEffect(() => {
     setActiveTextPopover(null);
+    setColorApplyScope('auto');
   }, [page.id, editingTextId, selectedEntity?.kind, selectedEntity?.id]);
+
+  useEffect(() => {
+    if (!editingTextId) {
+      setCurrentTextSelection(null);
+      setCurrentTypingColor(null);
+    }
+  }, [editingTextId, setCurrentTextSelection, setCurrentTypingColor]);
 
   // Track Shift key press/release for live axis-locking on Line, Highlight, and Colour
   useEffect(() => {
@@ -1589,15 +1650,119 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
     onChangeDefaultTextLineHeight?.(nextLineHeight);
   };
 
+  const syncTextareaSelection = useCallback(
+    (itemId: string, el?: HTMLTextAreaElement | null) => {
+      const target = el ?? textareaRef.current;
+      if (!target) return;
+      const start = target.selectionStart ?? 0;
+      const end = target.selectionEnd ?? start;
+      if (
+        currentTextSelection &&
+        currentTextSelection.textId === itemId &&
+        currentTextSelection.start === start &&
+        currentTextSelection.end === end
+      ) {
+        return;
+      }
+      setCurrentTextSelection({ textId: itemId, start, end });
+    },
+    [currentTextSelection, setCurrentTextSelection]
+  );
+
   const handleChangeTextColor = (
     item: TextItem,
     isEditing: boolean,
-    nextHex: string
+    nextHex: string,
+    opts?: { preserveNativePickerFocus?: boolean }
   ) => {
     const cleanHex = normalizeHex(nextHex) ?? nextHex;
+
+    if (isEditing && !item.isLetterBox) {
+      const el = textareaRef.current;
+      const liveStart = el && document.activeElement === el ? (el.selectionStart ?? 0) : null;
+      const liveEnd = el && document.activeElement === el ? (el.selectionEnd ?? 0) : null;
+      const savedSel =
+        currentTextSelection?.textId === item.id ? currentTextSelection : null;
+      const selStart = liveStart ?? savedSel?.start ?? 0;
+      const selEnd = liveEnd ?? savedSel?.end ?? selStart;
+
+      const currentText = editingDraftText;
+      const hasMultiColor = Boolean(item.colorSpans && item.colorSpans.length > 0);
+      const resolvedScope =
+        selEnd > selStart
+          ? 'selection'
+          : currentText.length === 0
+            ? 'whole'
+            : colorApplyScope === 'auto'
+              ? hasMultiColor || currentTypingColor
+                ? 'next'
+                : 'whole'
+              : colorApplyScope;
+
+      if (resolvedScope === 'selection') {
+        onUpdateTextLive(item.id, (prev) => {
+          const baseSpans =
+            prev.text === currentText
+              ? prev.colorSpans
+              : shiftTextColorSpansOnEdit(
+                  prev.text,
+                  currentText,
+                  prev.colorSpans,
+                  prev.color,
+                  currentTypingColor
+                );
+          return {
+            ...prev,
+            text: currentText,
+            colorSpans: applyColorToTextRange(
+              currentText,
+              baseSpans,
+              prev.color,
+              selStart,
+              selEnd,
+              cleanHex
+            ),
+          };
+        });
+        setCurrentTextSelection({ textId: item.id, start: selStart, end: selEnd });
+        if (!opts?.preserveNativePickerFocus) {
+          window.requestAnimationFrame(() => {
+            const inputEl = textareaRef.current;
+            if (!inputEl) return;
+            inputEl.focus({ preventScroll: true });
+            inputEl.setSelectionRange(selStart, selEnd);
+          });
+        }
+        return;
+      }
+
+      if (resolvedScope === 'next') {
+        setCurrentTypingColor(cleanHex);
+        if (!opts?.preserveNativePickerFocus) {
+          window.requestAnimationFrame(() => {
+            const inputEl = textareaRef.current;
+            if (!inputEl) return;
+            inputEl.focus({ preventScroll: true });
+            inputEl.setSelectionRange(selStart, selEnd);
+          });
+        }
+        return;
+      }
+
+      onUpdateTextLive(item.id, (prev) => ({
+        ...prev,
+        text: currentText,
+        color: cleanHex,
+        colorSpans: undefined,
+      }));
+      setCurrentTypingColor(null);
+      return;
+    }
+
     mutateTextFormatting(item, isEditing, (prev) => ({
       ...prev,
       color: cleanHex,
+      colorSpans: undefined,
     }));
   };
 
@@ -2254,8 +2419,53 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
             const isLineHeightPopoverOpen =
               activeTextPopover?.itemId === item.id &&
               activeTextPopover.panel === 'line-height';
+
+            const activeDraftText = isEditing ? editingDraftText : item.text;
+            const activeDisplaySpans =
+              isEditing && editingDraftText !== item.text
+                ? shiftTextColorSpansOnEdit(
+                    item.text,
+                    editingDraftText,
+                    item.colorSpans,
+                    item.color,
+                    currentTypingColor
+                  )
+                : item.colorSpans;
+            const textColorSegments = getTextColorSegments(
+              activeDraftText,
+              item.color,
+              activeDisplaySpans
+            );
+            const activeSelectionForItem =
+              isEditing &&
+              !item.isLetterBox &&
+              currentTextSelection?.textId === item.id
+                ? currentTextSelection
+                : null;
+            const selectionLength = activeSelectionForItem
+              ? Math.max(0, activeSelectionForItem.end - activeSelectionForItem.start)
+              : 0;
+            const hasSelectionInItem = selectionLength > 0;
+            const effectiveEditColorScope: 'whole' | 'next' =
+              colorApplyScope === 'auto'
+                ? (activeDisplaySpans && activeDisplaySpans.length > 0) ||
+                  currentTypingColor
+                  ? 'next'
+                  : 'whole'
+                : colorApplyScope;
+            const activeIndicatorColor =
+              isEditing && !item.isLetterBox
+                ? currentTypingColor ??
+                  getColorAtTextOffset(
+                    activeDraftText.length,
+                    item.color,
+                    activeDisplaySpans,
+                    activeSelectionForItem?.end ?? activeDraftText.length
+                  )
+                : item.color;
             const normalizedItemColor =
-              normalizeHex(item.color) ?? item.color.toLowerCase();
+              normalizeHex(activeIndicatorColor) ??
+              activeIndicatorColor.toLowerCase();
             const autoMaxWidth = computeAutoMaxTextBoxWidth(item.x, naturalWidth);
             const hasFixedWidth = !item.isLetterBox && item.boxWidth != null;
             const textAlign: TextAlign = hasFixedWidth
@@ -2288,8 +2498,19 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
                 onUpdateTextLive(item.id, (prev) => ({
                   ...prev,
                   text: finalVal,
+                  colorSpans: item.isLetterBox
+                    ? undefined
+                    : shiftTextColorSpansOnEdit(
+                        prev.text,
+                        finalVal,
+                        prev.colorSpans,
+                        prev.color,
+                        currentTypingColor
+                      ),
                 }));
               }
+              setCurrentTextSelection(null);
+              setCurrentTypingColor(null);
               onEditTextId(null);
               onSelectEntity(null);
               onFlushPendingGesture();
@@ -2534,7 +2755,7 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
                       >
                         <span
                           className="text-color-swatch-bar"
-                          style={{ backgroundColor: item.color }}
+                          style={{ backgroundColor: activeIndicatorColor }}
                           aria-hidden="true"
                         />
                         <span>Màu</span>
@@ -2636,6 +2857,45 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
                         className="text-toolbar-popover"
                         data-testid="text-color-popover"
                       >
+                        {isEditing && !item.isLetterBox && (
+                          hasSelectionInItem ? (
+                            <div
+                              className="text-popover-hint"
+                              data-testid="text-color-selection-hint"
+                            >
+                              Đang bôi đen <strong>{selectionLength}</strong> ký tự
+                            </div>
+                          ) : activeDraftText.length > 0 ? (
+                            <div className="text-popover-target-row">
+                              <button
+                                type="button"
+                                className={`text-mini-btn text-popover-target-btn ${
+                                  effectiveEditColorScope === 'whole'
+                                    ? 'is-active'
+                                    : ''
+                                }`}
+                                title="Đổi màu toàn bộ khung chữ"
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={() => setColorApplyScope('whole')}
+                              >
+                                Toàn khung
+                              </button>
+                              <button
+                                type="button"
+                                className={`text-mini-btn text-popover-target-btn ${
+                                  effectiveEditColorScope === 'next'
+                                    ? 'is-active'
+                                    : ''
+                                }`}
+                                title="Đặt màu cho các chữ gõ tiếp theo (hoặc bôi đen để tô riêng)"
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={() => setColorApplyScope('next')}
+                              >
+                                Chữ gõ tiếp
+                              </button>
+                            </div>
+                          ) : null
+                        )}
                         <div className="text-popover-swatches">
                           {COLOUR_PALETTE.map((colour) => {
                             const swatchHex =
@@ -2692,17 +2952,20 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
                           })}
                           <label
                             className="text-popover-custom-color"
-                            title="Chọn màu tùy ý cho khung chữ này"
+                            title="Chọn màu tùy ý cho chữ"
                           >
                             <input
                               type="color"
                               data-testid="input-text-item-custom-color"
-                              value={normalizeHex(item.color) ?? '#1d4ed8'}
+                              value={
+                                normalizeHex(activeIndicatorColor) ?? '#1d4ed8'
+                              }
                               onChange={(e) =>
                                 handleChangeTextColor(
                                   item,
                                   isEditing,
-                                  e.target.value
+                                  e.target.value,
+                                  { preserveNativePickerFocus: true }
                                 )
                               }
                               onBlur={(e) => {
@@ -2767,7 +3030,9 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
                       textBoxElemRefs.current[item.id] = el;
                     }}
                     className={`text-autogrow-wrap ${
-                      item.isLetterBox ? 'is-letter-box-wrap' : 'is-wrap-enabled'
+                      item.isLetterBox
+                        ? 'is-letter-box-wrap'
+                        : 'is-wrap-enabled is-rich-editing'
                     }`}
                     style={textBoxStyle}
                   >
@@ -2780,13 +3045,29 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
                         fontFamily: WORKSHEET_FONT_FAMILY,
                         fontWeight: WORKSHEET_FONT_WEIGHT,
                         fontStyle: fontStyleCss,
-                        textDecoration: textDecorationCss,
+                        textDecoration: 'none',
                         textAlign,
                         fontSize: `${item.fontSize}px`,
                         lineHeight: `${lineHeightPx}px`,
                       }}
                     >
-                      {editingDraftText || (item.isLetterBox ? 'A' : 'Type here')}
+                      {item.isLetterBox ? (
+                        editingDraftText || 'A'
+                      ) : editingDraftText.length > 0 ? (
+                        textColorSegments.map((seg, segIdx) => (
+                          <span
+                            key={segIdx}
+                            style={{
+                              color: seg.color,
+                              textDecoration: textDecorationCss,
+                            }}
+                          >
+                            {seg.text}
+                          </span>
+                        ))
+                      ) : (
+                        <span style={{ opacity: 0 }}>Type here</span>
+                      )}
                       {'\u200b'}
                     </span>
                     <textarea
@@ -2802,11 +3083,26 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
                         fontFamily: WORKSHEET_FONT_FAMILY,
                         fontWeight: WORKSHEET_FONT_WEIGHT,
                         fontStyle: fontStyleCss,
-                        textDecoration: textDecorationCss,
+                        textDecoration: item.isLetterBox
+                          ? textDecorationCss
+                          : 'none',
                         textAlign,
                         fontSize: `${item.fontSize}px`,
                         lineHeight: `${lineHeightPx}px`,
-                        color: item.color,
+                        color: item.isLetterBox ? item.color : 'transparent',
+                        caretColor: item.isLetterBox
+                          ? item.color
+                          : activeIndicatorColor,
+                      }}
+                      onSelect={(e) => {
+                        if (!item.isLetterBox) {
+                          syncTextareaSelection(item.id, e.currentTarget);
+                        }
+                      }}
+                      onMouseUp={(e) => {
+                        if (!item.isLetterBox) {
+                          syncTextareaSelection(item.id, e.currentTarget);
+                        }
                       }}
                       onCompositionStart={() => {
                         isComposingRef.current = true;
@@ -2828,11 +3124,25 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
                             text: cleaned,
                           }));
                         } else {
+                          const selStart = e.currentTarget.selectionStart ?? rawVal.length;
+                          const selEnd = e.currentTarget.selectionEnd ?? selStart;
                           setEditingDraftText(rawVal);
                           onUpdateTextLive(item.id, (prev) => ({
                             ...prev,
                             text: rawVal,
+                            colorSpans: shiftTextColorSpansOnEdit(
+                              prev.text,
+                              rawVal,
+                              prev.colorSpans,
+                              prev.color,
+                              currentTypingColor
+                            ),
                           }));
+                          setCurrentTextSelection({
+                            textId: item.id,
+                            start: selStart,
+                            end: selEnd,
+                          });
                         }
                       }}
                       onChange={(e) => {
@@ -2850,13 +3160,32 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
                             }));
                           }
                         } else {
+                          const selStart = e.currentTarget.selectionStart ?? rawVal.length;
+                          const selEnd = e.currentTarget.selectionEnd ?? selStart;
                           setEditingDraftText(rawVal);
                           if (!isComposingRef.current) {
                             onUpdateTextLive(item.id, (prev) => ({
                               ...prev,
                               text: rawVal,
+                              colorSpans: shiftTextColorSpansOnEdit(
+                                prev.text,
+                                rawVal,
+                                prev.colorSpans,
+                                prev.color,
+                                currentTypingColor
+                              ),
                             }));
                           }
+                          setCurrentTextSelection({
+                            textId: item.id,
+                            start: selStart,
+                            end: selEnd,
+                          });
+                        }
+                      }}
+                      onKeyUp={(e) => {
+                        if (!item.isLetterBox) {
+                          syncTextareaSelection(item.id, e.currentTarget);
                         }
                       }}
                       onKeyDown={(e) => {
@@ -2906,7 +3235,7 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
                       fontFamily: WORKSHEET_FONT_FAMILY,
                       fontWeight: WORKSHEET_FONT_WEIGHT,
                       fontStyle: fontStyleCss,
-                      textDecoration: textDecorationCss,
+                      textDecoration: 'none',
                       textAlign,
                       fontSize: `${item.fontSize}px`,
                       lineHeight: `${lineHeightPx}px`,
@@ -2914,7 +3243,19 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
                       ...textBoxStyle,
                     }}
                   >
-                    {item.text}
+                    {textColorSegments.length > 0
+                      ? textColorSegments.map((seg, segIdx) => (
+                          <span
+                            key={segIdx}
+                            style={{
+                              color: seg.color,
+                              textDecoration: textDecorationCss,
+                            }}
+                          >
+                            {seg.text}
+                          </span>
+                        ))
+                      : item.text}
                   </div>
                 )}
               </div>

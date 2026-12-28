@@ -103,6 +103,7 @@ import {
   pushToast,
   setDefaultToastDurationSec,
 } from './utils/toastStore';
+import { applyColorToTextRange } from './utils/textLayout';
 import type {
   AppSettings,
   AudioAsset,
@@ -252,6 +253,21 @@ export const App: React.FC = () => {
   // Vector entity selection & active text input
   const [selectedEntity, setSelectedEntity] = useState<SelectedEntity>(null);
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
+  const [activeTextSelection, setActiveTextSelection] = useState<{
+    textId: string;
+    start: number;
+    end: number;
+  } | null>(null);
+  const [activeTextTypingColor, setActiveTextTypingColor] = useState<
+    string | null
+  >(null);
+
+  useEffect(() => {
+    if (!editingTextId) {
+      setActiveTextSelection(null);
+      setActiveTextTypingColor(null);
+    }
+  }, [editingTextId]);
 
   // Independent zoom factor per pane (1.0 = Fit to pane) & customizable split ratio (%)
   const [leftZoomFactor, setLeftZoomFactor] = useState<number>(1);
@@ -1907,19 +1923,63 @@ export const App: React.FC = () => {
       const pid = focusedPage.id;
       if (selectedEntity.kind === 'text' && isTextToolActive) {
         if (editingTextId === selectedEntity.id) {
-          updateTextLive(pid, selectedEntity.id, (prev) => ({
-            ...prev,
-            color: colour.textHex,
-          }));
-          window.requestAnimationFrame(() => {
-            document
-              .querySelector<HTMLTextAreaElement>('[data-testid="active-text-input"]')
-              ?.focus({ preventScroll: true });
-          });
+          const sel =
+            activeTextSelection?.textId === selectedEntity.id
+              ? activeTextSelection
+              : null;
+          if (sel && sel.end > sel.start) {
+            updateTextLive(pid, selectedEntity.id, (prev) => ({
+              ...prev,
+              colorSpans: applyColorToTextRange(
+                prev.text,
+                prev.colorSpans,
+                prev.color,
+                sel.start,
+                sel.end,
+                colour.textHex
+              ),
+            }));
+            window.requestAnimationFrame(() => {
+              const inputEl = document.querySelector<HTMLTextAreaElement>(
+                '[data-testid="active-text-input"]'
+              );
+              if (inputEl) {
+                inputEl.focus({ preventScroll: true });
+                inputEl.setSelectionRange(sel.start, sel.end);
+              }
+            });
+          } else {
+            const targetItem = getPageSnapshot(pid).texts.find(
+              (t) => t.id === selectedEntity.id
+            );
+            if (
+              targetItem &&
+              !targetItem.isLetterBox &&
+              ((targetItem.colorSpans && targetItem.colorSpans.length > 0) ||
+                activeTextTypingColor)
+            ) {
+              setActiveTextTypingColor(colour.textHex);
+            } else {
+              updateTextLive(pid, selectedEntity.id, (prev) => ({
+                ...prev,
+                color: colour.textHex,
+                colorSpans: undefined,
+              }));
+              setActiveTextTypingColor(null);
+            }
+            window.requestAnimationFrame(() => {
+              document
+                .querySelector<HTMLTextAreaElement>(
+                  '[data-testid="active-text-input"]'
+                )
+                ?.focus({ preventScroll: true });
+            });
+          }
         } else {
           commitTextChange(pid, selectedEntity.id, (prev) => ({
             ...prev,
             color: colour.textHex,
+            colorSpans: undefined,
           }));
         }
       } else if (selectedEntity.kind === 'line' && effectiveTool === 'line') {
@@ -1941,10 +2001,13 @@ export const App: React.FC = () => {
     },
     [
       focusedPage,
+      getPageSnapshot,
       selectedEntity,
       effectiveTool,
       isTextToolActive,
       editingTextId,
+      activeTextSelection,
+      activeTextTypingColor,
       updateTextLive,
       commitTextChange,
       commitLineChange,
@@ -2929,6 +2992,16 @@ export const App: React.FC = () => {
         onChangeDefaultTextLineHeight={setLogicalTextLineHeight}
         recentCustomColours={recentCustomColours}
         onCommitCustomColour={handleCommitCustomColour}
+        activeTextSelection={isFocused && !paneReadOnly ? activeTextSelection : null}
+        onTextSelectionChange={
+          isFocused && !paneReadOnly ? setActiveTextSelection : undefined
+        }
+        activeTextTypingColor={
+          isFocused && !paneReadOnly ? activeTextTypingColor : null
+        }
+        onChangeActiveTextTypingColor={
+          isFocused && !paneReadOnly ? setActiveTextTypingColor : undefined
+        }
         zoomFactor={paneZoomFactor}
         snapshot={paneSnapshot}
         selectedEntity={isFocused && !paneReadOnly ? selectedEntity : null}

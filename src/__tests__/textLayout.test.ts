@@ -2,11 +2,17 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_TEXT_LINE_HEIGHT,
   TEXT_LINE_HEIGHT_PRESETS,
+  applyColorToTextRange,
   buildCanvasFont,
   clampTextBoxWidth,
   computeAutoMaxTextBoxWidth,
   getAlignedTextX,
+  getColorAtTextOffset,
+  getTextColorSegments,
   normalizeTextLineHeight,
+  shiftTextColorSpansOnEdit,
+  sliceSegmentsForRange,
+  wrapTextRangesToWidth,
   wrapTextToWidth,
 } from '../utils/textLayout';
 
@@ -72,5 +78,75 @@ describe('Text box wrap, width clamping & formatting helpers', () => {
     expect(normalizeTextLineHeight(5)).toBe(3.0);
     expect(normalizeTextLineHeight(1.349)).toBe(1.35);
     expect(normalizeTextLineHeight(1.5)).toBe(1.5);
+  });
+
+  it('applies, splits, shifts on edit, and wraps inline text color spans cleanly', () => {
+    const base = '#ea580c';
+    const text = 'dadadsasdads';
+
+    // Color only "asd" at [6, 9)
+    let spans = applyColorToTextRange(text, undefined, base, 6, 9, '#dc2626');
+    expect(spans).toEqual([{ start: 6, end: 9, color: '#dc2626' }]);
+
+    // Override overlapping [7, 11) with blue
+    spans = applyColorToTextRange(text, spans, base, 7, 11, '#2563eb');
+    expect(spans).toEqual([
+      { start: 6, end: 7, color: '#dc2626' },
+      { start: 7, end: 11, color: '#2563eb' },
+    ]);
+
+    // Segments cover full text in order
+    expect(getTextColorSegments(text, base, spans)).toEqual([
+      { start: 0, end: 6, text: 'dadads', color: '#ea580c' },
+      { start: 6, end: 7, text: 'a', color: '#dc2626' },
+      { start: 7, end: 11, text: 'sdad', color: '#2563eb' },
+      { start: 11, end: 12, text: 's', color: '#ea580c' },
+    ]);
+
+    // Inserting characters inside red span keeps inserted characters red and shifts later blue span
+    const afterInsert = shiftTextColorSpansOnEdit(text, 'dadadsaXXsdads', spans, base);
+    expect(afterInsert).toEqual([
+      { start: 6, end: 9, color: '#dc2626' },
+      { start: 9, end: 13, color: '#2563eb' },
+    ]);
+
+    // Deleting part of red span shrinks it cleanly
+    const afterDelete = shiftTextColorSpansOnEdit('dadadsaXXsdads', 'dadadsasdads', afterInsert, base);
+    expect(afterDelete).toEqual([
+      { start: 6, end: 7, color: '#dc2626' },
+      { start: 7, end: 11, color: '#2563eb' },
+    ]);
+
+    // Typing with explicit activeTypingColor inserts green span at end
+    const afterTypedColor = shiftTextColorSpansOnEdit(
+      text,
+      `${text}!!`,
+      afterDelete,
+      base,
+      '#16a34a'
+    );
+    expect(afterTypedColor).toEqual([
+      { start: 6, end: 7, color: '#dc2626' },
+      { start: 7, end: 11, color: '#2563eb' },
+      { start: 12, end: 14, color: '#16a34a' },
+    ]);
+    expect(getColorAtTextOffset(14, base, afterTypedColor, 14)).toBe('#16a34a');
+
+    // Wrapped line ranges preserve exact offsets so multi-line canvas rendering slices colors cleanly
+    const multiText = 'hello world again';
+    const multiSpans = applyColorToTextRange(multiText, undefined, base, 6, 17, '#dc2626');
+    const segs = getTextColorSegments(multiText, base, multiSpans);
+    const wrapped = wrapTextRangesToWidth(multiText, 110, monoMeasure);
+    expect(wrapped).toEqual([
+      { start: 0, end: 11, text: 'hello world' },
+      { start: 12, end: 17, text: 'again' },
+    ]);
+    expect(sliceSegmentsForRange(segs, wrapped[0].start, wrapped[0].end)).toEqual([
+      { text: 'hello ', color: base },
+      { text: 'world', color: '#dc2626' },
+    ]);
+    expect(sliceSegmentsForRange(segs, wrapped[1].start, wrapped[1].end)).toEqual([
+      { text: 'again', color: '#dc2626' },
+    ]);
   });
 });
