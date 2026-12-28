@@ -1,6 +1,25 @@
 import type { TextAlign } from '../types';
 
 export const MIN_TEXT_BOX_WIDTH = 64;
+export const DEFAULT_TEXT_LINE_HEIGHT = 1.25;
+export const MIN_TEXT_LINE_HEIGHT = 0.8;
+export const MAX_TEXT_LINE_HEIGHT = 3.0;
+export const TEXT_LINE_HEIGHT_PRESETS = [1.0, 1.15, 1.25, 1.5, 1.75, 2.0] as const;
+
+/**
+ * Clamps and normalizes a text box line-height multiplier into [0.8, 3.0],
+ * defaulting to 1.25 when unset or invalid.
+ */
+export function normalizeTextLineHeight(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) {
+    return DEFAULT_TEXT_LINE_HEIGHT;
+  }
+  const clamped = Math.max(
+    MIN_TEXT_LINE_HEIGHT,
+    Math.min(MAX_TEXT_LINE_HEIGHT, raw)
+  );
+  return Math.round(clamped * 100) / 100;
+}
 
 /**
  * Maximum safe natural width when a text box has not been manually resized,

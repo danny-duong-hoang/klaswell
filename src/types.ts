@@ -114,6 +114,8 @@ export interface TextItem {
   italic?: boolean;
   /** Underline formatting */
   underline?: boolean;
+  /** Line height multiplier (defaults to WORKSHEET_LINE_HEIGHT = 1.25) */
+  lineHeight?: number;
 }
 
 export type TextAnnotationKind = 'highlight' | 'underline' | 'vocab';

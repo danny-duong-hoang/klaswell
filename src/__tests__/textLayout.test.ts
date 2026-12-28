@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_TEXT_LINE_HEIGHT,
+  TEXT_LINE_HEIGHT_PRESETS,
   buildCanvasFont,
   clampTextBoxWidth,
   computeAutoMaxTextBoxWidth,
   getAlignedTextX,
+  normalizeTextLineHeight,
   wrapTextToWidth,
 } from '../utils/textLayout';
 
@@ -57,5 +60,17 @@ describe('Text box wrap, width clamping & formatting helpers', () => {
       'alifra',
       'g',
     ]);
+  });
+
+  it('normalizes and clamps text lineHeight values safely', () => {
+    expect(TEXT_LINE_HEIGHT_PRESETS).toContain(DEFAULT_TEXT_LINE_HEIGHT);
+    expect(normalizeTextLineHeight(undefined)).toBe(DEFAULT_TEXT_LINE_HEIGHT);
+    expect(normalizeTextLineHeight(Number.NaN)).toBe(DEFAULT_TEXT_LINE_HEIGHT);
+    expect(normalizeTextLineHeight(0)).toBe(DEFAULT_TEXT_LINE_HEIGHT);
+    expect(normalizeTextLineHeight(-1)).toBe(DEFAULT_TEXT_LINE_HEIGHT);
+    expect(normalizeTextLineHeight(0.5)).toBe(0.8);
+    expect(normalizeTextLineHeight(5)).toBe(3.0);
+    expect(normalizeTextLineHeight(1.349)).toBe(1.35);
+    expect(normalizeTextLineHeight(1.5)).toBe(1.5);
   });
 });

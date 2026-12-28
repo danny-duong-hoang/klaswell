@@ -11,8 +11,10 @@ import {
   AlignRight,
   Check,
   Italic,
+  Minus,
   Pencil,
   Pin,
+  Plus,
   StickyNote,
   Trash2,
   Underline,
@@ -20,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  COLOUR_PALETTE,
   HIGHLIGHTER_OPACITY,
   WORKSHEET_FONT_FAMILY,
   WORKSHEET_FONT_WEIGHT,
@@ -53,10 +56,15 @@ import {
   type LockedAxis,
 } from '../utils/canvasRender';
 import {
+  MAX_TEXT_LINE_HEIGHT,
   MIN_TEXT_BOX_WIDTH,
+  MIN_TEXT_LINE_HEIGHT,
+  TEXT_LINE_HEIGHT_PRESETS,
   clampTextBoxWidth,
   computeAutoMaxTextBoxWidth,
+  normalizeTextLineHeight,
 } from '../utils/textLayout';
+import { buildCustomColourOption, normalizeHex } from '../utils/colorUtils';
 
 export type SelectedEntity =
   | { kind: 'text'; id: string }
@@ -75,6 +83,10 @@ interface WorksheetStageProps {
   logicalLineWidth: number;
   logicalStampSize: number;
   logicalTextSize: number;
+  textLineHeight?: number;
+  onChangeDefaultTextLineHeight?: (nextLineHeight: number) => void;
+  recentCustomColours?: ColourOption[];
+  onCommitCustomColour?: (colour: ColourOption) => void;
   zoomFactor: number;
   snapshot: WorkSnapshot;
   selectedEntity: SelectedEntity;
@@ -247,6 +259,10 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
   logicalLineWidth,
   logicalStampSize,
   logicalTextSize,
+  textLineHeight = WORKSHEET_LINE_HEIGHT,
+  onChangeDefaultTextLineHeight,
+  recentCustomColours = [],
+  onCommitCustomColour,
   zoomFactor,
   snapshot,
   selectedEntity,
@@ -318,6 +334,10 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
   // Live creation states for Straight Lines & Stamps
   const [draftLine, setDraftLine] = useState<DraftLineCreation | null>(null);
   const [draftStamp, setDraftStamp] = useState<DraftStampCreation | null>(null);
+  const [activeTextPopover, setActiveTextPopover] = useState<{
+    itemId: string;
+    panel: 'color' | 'line-height';
+  } | null>(null);
 
   // Dragging existing vector objects & panning
   const dragTextRef = useRef<DragTextState | null>(null);
@@ -586,6 +606,11 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
       panStateRef.current = null;
     }
   }, [activeTool, onAddStroke]);
+
+  // Close per-text-box popover when switching page, selection, or edit mode
+  useEffect(() => {
+    setActiveTextPopover(null);
+  }, [page.id, editingTextId, selectedEntity?.kind, selectedEntity?.id]);
 
   // Track Shift key press/release for live axis-locking on Line, Highlight, and Colour
   useEffect(() => {
@@ -1340,6 +1365,9 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
       text: '',
       fontSize: boxFontSize,
       color: selectedColour.textHex,
+      lineHeight: creatingLetterBox
+        ? undefined
+        : normalizeTextLineHeight(textLineHeight),
       isLetterBox: creatingLetterBox,
     };
 
@@ -1546,6 +1574,31 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
         boxWidth: targetWidth,
       }));
     }
+  };
+
+  const handleChangeTextLineHeight = (
+    item: TextItem,
+    isEditing: boolean,
+    nextRaw: number
+  ) => {
+    const nextLineHeight = normalizeTextLineHeight(nextRaw);
+    mutateTextFormatting(item, isEditing, (prev) => ({
+      ...prev,
+      lineHeight: nextLineHeight,
+    }));
+    onChangeDefaultTextLineHeight?.(nextLineHeight);
+  };
+
+  const handleChangeTextColor = (
+    item: TextItem,
+    isEditing: boolean,
+    nextHex: string
+  ) => {
+    const cleanHex = normalizeHex(nextHex) ?? nextHex;
+    mutateTextFormatting(item, isEditing, (prev) => ({
+      ...prev,
+      color: cleanHex,
+    }));
   };
 
   const handleTextResizePointerDown = (
@@ -2188,7 +2241,21 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
               selectedEntity.id === item.id;
             const showToolbar = isTextTool(activeTool) && (isSelected || isEditing);
             const placeToolbarBelow = item.y * scale < (item.isLetterBox ? 52 : 96);
-            const lineHeightPx = item.fontSize * WORKSHEET_LINE_HEIGHT;
+            const effectiveLineHeight = item.isLetterBox
+              ? WORKSHEET_LINE_HEIGHT
+              : normalizeTextLineHeight(item.lineHeight);
+            const lineHeightPx = item.fontSize * effectiveLineHeight;
+            const formattedLineHeight = Number.isInteger(effectiveLineHeight)
+              ? `${effectiveLineHeight.toFixed(1)}x`
+              : `${effectiveLineHeight}x`;
+            const isColorPopoverOpen =
+              activeTextPopover?.itemId === item.id &&
+              activeTextPopover.panel === 'color';
+            const isLineHeightPopoverOpen =
+              activeTextPopover?.itemId === item.id &&
+              activeTextPopover.panel === 'line-height';
+            const normalizedItemColor =
+              normalizeHex(item.color) ?? item.color.toLowerCase();
             const autoMaxWidth = computeAutoMaxTextBoxWidth(item.x, naturalWidth);
             const hasFixedWidth = !item.isLetterBox && item.boxWidth != null;
             const textAlign: TextAlign = hasFixedWidth
@@ -2259,7 +2326,9 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
                 {showToolbar && (
                   <div
                     className={`text-item-toolbar ${
-                      !item.isLetterBox ? 'is-multiline-toolbar' : ''
+                      !item.isLetterBox || activeTextPopover?.itemId === item.id
+                        ? 'is-multiline-toolbar'
+                        : ''
                     } ${placeToolbarBelow ? 'place-below' : 'place-above'}`}
                     style={{
                       transform: `scale(${1 / scale})`,
@@ -2360,6 +2429,26 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
                               : 'Wrap'}
                           </span>
                         </button>
+                        <span className="text-toolbar-sep" aria-hidden="true" />
+                        <button
+                          type="button"
+                          className={`text-mini-btn text-line-height-btn ${
+                            isLineHeightPopoverOpen ? 'is-active' : ''
+                          }`}
+                          data-testid="btn-text-line-height"
+                          title="Chỉnh khoảng cách dòng (Line height)"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() =>
+                            setActiveTextPopover((prev) =>
+                              prev?.itemId === item.id &&
+                              prev.panel === 'line-height'
+                                ? null
+                                : { itemId: item.id, panel: 'line-height' }
+                            )
+                          }
+                        >
+                          <span>LH {formattedLineHeight}</span>
+                        </button>
                       </div>
                     )}
 
@@ -2429,6 +2518,29 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
                       )}
                       <button
                         type="button"
+                        className={`text-mini-btn text-color-btn ${
+                          isColorPopoverOpen ? 'is-active' : ''
+                        }`}
+                        data-testid="btn-text-item-color"
+                        title="Đổi màu riêng cho khung chữ này"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() =>
+                          setActiveTextPopover((prev) =>
+                            prev?.itemId === item.id && prev.panel === 'color'
+                              ? null
+                              : { itemId: item.id, panel: 'color' }
+                          )
+                        }
+                      >
+                        <span
+                          className="text-color-swatch-bar"
+                          style={{ backgroundColor: item.color }}
+                          aria-hidden="true"
+                        />
+                        <span>Màu</span>
+                      </button>
+                      <button
+                        type="button"
                         className="text-mini-btn danger"
                         title="Delete text"
                         onClick={() => {
@@ -2441,6 +2553,172 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
                         <span>Delete</span>
                       </button>
                     </div>
+
+                    {isLineHeightPopoverOpen && !item.isLetterBox && (
+                      <div
+                        className="text-toolbar-popover"
+                        data-testid="text-line-height-popover"
+                      >
+                        <div className="text-popover-stepper">
+                          <span className="text-popover-label">Giãn dòng</span>
+                          <div className="text-popover-stepper-controls">
+                            <button
+                              type="button"
+                              className="text-mini-btn is-icon"
+                              data-testid="btn-text-line-height-dec"
+                              title="Giảm khoảng cách dòng (-0.05)"
+                              disabled={effectiveLineHeight <= MIN_TEXT_LINE_HEIGHT}
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() =>
+                                handleChangeTextLineHeight(
+                                  item,
+                                  isEditing,
+                                  effectiveLineHeight - 0.05
+                                )
+                              }
+                            >
+                              <Minus size={12} />
+                            </button>
+                            <span
+                              className="text-popover-value"
+                              data-testid="text-line-height-value"
+                            >
+                              {effectiveLineHeight.toFixed(2)}x
+                            </span>
+                            <button
+                              type="button"
+                              className="text-mini-btn is-icon"
+                              data-testid="btn-text-line-height-inc"
+                              title="Tăng khoảng cách dòng (+0.05)"
+                              disabled={effectiveLineHeight >= MAX_TEXT_LINE_HEIGHT}
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() =>
+                                handleChangeTextLineHeight(
+                                  item,
+                                  isEditing,
+                                  effectiveLineHeight + 0.05
+                                )
+                              }
+                            >
+                              <Plus size={12} />
+                            </button>
+                          </div>
+                        </div>
+                        <div className="text-popover-presets">
+                          {TEXT_LINE_HEIGHT_PRESETS.map((preset) => (
+                            <button
+                              key={preset}
+                              type="button"
+                              className={`text-mini-btn text-popover-preset-btn ${
+                                Math.abs(effectiveLineHeight - preset) < 0.001
+                                  ? 'is-active'
+                                  : ''
+                              }`}
+                              data-testid={`btn-line-height-${preset}`}
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() =>
+                                handleChangeTextLineHeight(
+                                  item,
+                                  isEditing,
+                                  preset
+                                )
+                              }
+                            >
+                              {preset}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {isColorPopoverOpen && (
+                      <div
+                        className="text-toolbar-popover"
+                        data-testid="text-color-popover"
+                      >
+                        <div className="text-popover-swatches">
+                          {COLOUR_PALETTE.map((colour) => {
+                            const swatchHex =
+                              normalizeHex(colour.textHex) ??
+                              colour.textHex.toLowerCase();
+                            const isCurrent = normalizedItemColor === swatchHex;
+                            return (
+                              <button
+                                key={colour.id}
+                                type="button"
+                                className={`text-popover-swatch ${
+                                  isCurrent ? 'is-active' : ''
+                                }`}
+                                data-testid={`btn-text-color-${colour.id}`}
+                                title={colour.label}
+                                style={{ backgroundColor: colour.textHex }}
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={() => {
+                                  handleChangeTextColor(
+                                    item,
+                                    isEditing,
+                                    colour.textHex
+                                  );
+                                  setActiveTextPopover(null);
+                                }}
+                              />
+                            );
+                          })}
+                          {recentCustomColours.map((colour) => {
+                            const swatchHex =
+                              normalizeHex(colour.textHex) ??
+                              colour.textHex.toLowerCase();
+                            const isCurrent = normalizedItemColor === swatchHex;
+                            return (
+                              <button
+                                key={colour.id}
+                                type="button"
+                                className={`text-popover-swatch ${
+                                  isCurrent ? 'is-active' : ''
+                                }`}
+                                title={`Màu đã chọn (${colour.label})`}
+                                style={{ backgroundColor: colour.textHex }}
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={() => {
+                                  handleChangeTextColor(
+                                    item,
+                                    isEditing,
+                                    colour.textHex
+                                  );
+                                  setActiveTextPopover(null);
+                                }}
+                              />
+                            );
+                          })}
+                          <label
+                            className="text-popover-custom-color"
+                            title="Chọn màu tùy ý cho khung chữ này"
+                          >
+                            <input
+                              type="color"
+                              data-testid="input-text-item-custom-color"
+                              value={normalizeHex(item.color) ?? '#1d4ed8'}
+                              onChange={(e) =>
+                                handleChangeTextColor(
+                                  item,
+                                  isEditing,
+                                  e.target.value
+                                )
+                              }
+                              onBlur={(e) => {
+                                const hex = normalizeHex(e.currentTarget.value);
+                                if (hex) {
+                                  onCommitCustomColour?.(
+                                    buildCustomColourOption(hex)
+                                  );
+                                }
+                              }}
+                            />
+                            <span aria-hidden="true">+</span>
+                          </label>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 

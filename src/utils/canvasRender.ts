@@ -1,7 +1,6 @@
 import {
   WORKSHEET_FONT_FAMILY,
   WORKSHEET_FONT_WEIGHT,
-  WORKSHEET_LINE_HEIGHT,
 } from '../constants';
 import type {
   LineItem,
@@ -22,6 +21,7 @@ import {
   buildCanvasFont,
   computeAutoMaxTextBoxWidth,
   getAlignedTextX,
+  normalizeTextLineHeight,
   wrapTextToWidth,
 } from './textLayout';
 
@@ -285,7 +285,8 @@ export function drawTextItemsToCanvas(
     ctx.textAlign = align;
     ctx.textBaseline = 'alphabetic';
 
-    const lineHeightPx = item.fontSize * WORKSHEET_LINE_HEIGHT;
+    const effectiveLineHeight = normalizeTextLineHeight(item.lineHeight);
+    const lineHeightPx = item.fontSize * effectiveLineHeight;
     const metrics = ctx.measureText('Hg');
     const ascent = metrics.fontBoundingBoxAscent ?? item.fontSize * 0.8;
     const descent = metrics.fontBoundingBoxDescent ?? item.fontSize * 0.2;

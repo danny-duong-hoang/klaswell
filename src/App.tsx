@@ -49,6 +49,7 @@ import {
   MAX_ZOOM,
   MIN_ZOOM,
   SETTINGS_STORAGE_KEY,
+  WORKSHEET_LINE_HEIGHT,
   ZOOM_STEP,
   toNaturalSize,
 } from './constants';
@@ -234,6 +235,9 @@ export const App: React.FC = () => {
   const [selectedColour, setSelectedColour] = useState<ColourOption>(
     COLOUR_PALETTE[1]
   ); // Blue default
+  const [selectedTextColour, setSelectedTextColour] = useState<ColourOption>(
+    COLOUR_PALETTE[1]
+  ); // Independent colour memory for Text / Letter tools
   const [recentCustomColours, setRecentCustomColours] = useState<
     ColourOption[]
   >(() => loadRecentCustomColours());
@@ -241,6 +245,9 @@ export const App: React.FC = () => {
   const [logicalLineWidth, setLogicalLineWidth] = useState<number>(5);
   const [logicalStampSize, setLogicalStampSize] = useState<number>(20);
   const [logicalTextSize, setLogicalTextSize] = useState<number>(24);
+  const [logicalTextLineHeight, setLogicalTextLineHeight] = useState<number>(
+    WORKSHEET_LINE_HEIGHT
+  );
 
   // Vector entity selection & active text input
   const [selectedEntity, setSelectedEntity] = useState<SelectedEntity>(null);
@@ -1882,16 +1889,23 @@ export const App: React.FC = () => {
   const effectiveTool: ToolType =
     isSpaceHeld && settings.spacebarPan ? 'pan' : activeTool;
 
+  const isTextToolActive =
+    effectiveTool === 'text' || effectiveTool === 'letter';
+  const activePaletteColour = isTextToolActive
+    ? selectedTextColour
+    : selectedColour;
+
   const handleSelectColour = useCallback(
     (colour: ColourOption) => {
-      setSelectedColour(colour);
+      if (isTextToolActive) {
+        setSelectedTextColour(colour);
+      } else {
+        setSelectedColour(colour);
+      }
       if (!focusedPage || !selectedEntity) return;
 
       const pid = focusedPage.id;
-      if (
-        selectedEntity.kind === 'text' &&
-        (effectiveTool === 'text' || effectiveTool === 'letter')
-      ) {
+      if (selectedEntity.kind === 'text' && isTextToolActive) {
         if (editingTextId === selectedEntity.id) {
           updateTextLive(pid, selectedEntity.id, (prev) => ({
             ...prev,
@@ -1929,6 +1943,7 @@ export const App: React.FC = () => {
       focusedPage,
       selectedEntity,
       effectiveTool,
+      isTextToolActive,
       editingTextId,
       updateTextLive,
       commitTextChange,
@@ -2905,11 +2920,15 @@ export const App: React.FC = () => {
         isFocusedPane={isFocused}
         onFocusPane={focusThisPane}
         activeTool={effectiveTool}
-        selectedColour={selectedColour}
+        selectedColour={activePaletteColour}
         logicalBrushSize={logicalBrushSize}
         logicalLineWidth={logicalLineWidth}
         logicalStampSize={logicalStampSize}
         logicalTextSize={logicalTextSize}
+        textLineHeight={logicalTextLineHeight}
+        onChangeDefaultTextLineHeight={setLogicalTextLineHeight}
+        recentCustomColours={recentCustomColours}
+        onCommitCustomColour={handleCommitCustomColour}
         zoomFactor={paneZoomFactor}
         snapshot={paneSnapshot}
         selectedEntity={isFocused && !paneReadOnly ? selectedEntity : null}
@@ -3623,7 +3642,7 @@ export const App: React.FC = () => {
               onToggleAllToolsOverride={() =>
                 setShowAllToolsOverride((prev) => !prev)
               }
-              selectedColour={selectedColour}
+              selectedColour={activePaletteColour}
               onSelectColour={handleSelectColour}
               recentCustomColours={recentCustomColours}
               onCommitCustomColour={handleCommitCustomColour}
@@ -3790,7 +3809,7 @@ export const App: React.FC = () => {
             {settings.verticalPalette && !hideStudentToolbars && (
               <VerticalToolSidebar
                 activeTool={effectiveTool}
-                selectedColour={selectedColour}
+                selectedColour={activePaletteColour}
                 onSelectColour={handleSelectColour}
                 recentCustomColours={recentCustomColours}
                 onCommitCustomColour={handleCommitCustomColour}
