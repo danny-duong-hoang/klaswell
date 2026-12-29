@@ -2442,10 +2442,10 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
               currentTextSelection?.textId === item.id
                 ? currentTextSelection
                 : null;
-            const selectionLength = activeSelectionForItem
-              ? Math.max(0, activeSelectionForItem.end - activeSelectionForItem.start)
-              : 0;
-            const hasSelectionInItem = selectionLength > 0;
+            const hasSelectionInItem = Boolean(
+              activeSelectionForItem &&
+                activeSelectionForItem.end > activeSelectionForItem.start
+            );
             const effectiveEditColorScope: 'whole' | 'next' =
               colorApplyScope === 'auto'
                 ? (activeDisplaySpans && activeDisplaySpans.length > 0) ||
@@ -2857,15 +2857,10 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
                         className="text-toolbar-popover"
                         data-testid="text-color-popover"
                       >
-                        {isEditing && !item.isLetterBox && (
-                          hasSelectionInItem ? (
-                            <div
-                              className="text-popover-hint"
-                              data-testid="text-color-selection-hint"
-                            >
-                              Đang bôi đen <strong>{selectionLength}</strong> ký tự
-                            </div>
-                          ) : activeDraftText.length > 0 ? (
+                        {isEditing &&
+                          !item.isLetterBox &&
+                          !hasSelectionInItem &&
+                          activeDraftText.length > 0 && (
                             <div className="text-popover-target-row">
                               <button
                                 type="button"
@@ -2894,8 +2889,7 @@ export const WorksheetStage: React.FC<WorksheetStageProps> = ({
                                 Chữ gõ tiếp
                               </button>
                             </div>
-                          ) : null
-                        )}
+                          )}
                         <div className="text-popover-swatches">
                           {COLOUR_PALETTE.map((colour) => {
                             const swatchHex =

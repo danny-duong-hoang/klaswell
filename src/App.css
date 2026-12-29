@@ -1875,12 +1875,6 @@ textarea {
   font-variant-numeric: tabular-nums;
 }
 
-.text-popover-hint {
-  font-size: 11px;
-  color: #93c5fd;
-  line-height: 1.3;
-}
-
 .text-popover-target-row {
   display: inline-flex;
   align-items: center;
