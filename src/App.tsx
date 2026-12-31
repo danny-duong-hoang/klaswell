@@ -3331,6 +3331,7 @@ export const App: React.FC = () => {
                 syncEnabled={Boolean(liveSession && liveControls.syncAudio)}
                 isTeacherHost={!liveSession || liveSession.role === 'teacher'}
                 remotePlayback={liveRoom?.audioPlayback ?? null}
+                serverClockOffsetMs={serverClockOffsetMs}
                 onBroadcastAudioSync={sendAudioSync}
                 bookmarks={activeAudioBookmarks}
                 canEditBookmarks={!liveSession || liveSession.role === 'teacher'}
@@ -3482,6 +3483,7 @@ export const App: React.FC = () => {
                 syncEnabled={Boolean(liveSession && liveControls.syncAudio)}
                 isTeacherHost={!liveSession || liveSession.role === 'teacher'}
                 remotePlayback={liveRoom?.audioPlayback ?? null}
+                serverClockOffsetMs={serverClockOffsetMs}
                 onBroadcastAudioSync={sendAudioSync}
                 bookmarks={activeAudioBookmarks}
                 canEditBookmarks={!liveSession || liveSession.role === 'teacher'}

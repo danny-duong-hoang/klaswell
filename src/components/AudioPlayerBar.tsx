@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
   BookmarkPlus,
@@ -13,10 +13,12 @@ import {
 } from 'lucide-react';
 import type { AudioAsset, AudioBookmark, AudioPlaybackState } from '../types';
 import {
+  computeSyncedAudioTargetTime,
   formatAudioTime,
   getActiveBookmarkId,
   removeAudioBookmark,
   sanitizeAudioBookmarks,
+  shouldSeekSyncedAudio,
   upsertAudioBookmark,
 } from '../utils/audioBookmarkLogic';
 
@@ -25,6 +27,7 @@ interface AudioPlayerBarProps {
   syncEnabled?: boolean;
   isTeacherHost?: boolean;
   remotePlayback?: AudioPlaybackState | null;
+  serverClockOffsetMs?: number;
   onBroadcastAudioSync?: (isPlaying: boolean, currentTime: number) => void;
   bookmarks?: AudioBookmark[];
   canEditBookmarks?: boolean;
@@ -38,6 +41,7 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
   syncEnabled = false,
   isTeacherHost = true,
   remotePlayback = null,
+  serverClockOffsetMs = 0,
   onBroadcastAudioSync,
   bookmarks: rawBookmarks = [],
   canEditBookmarks = isTeacherHost,
@@ -53,7 +57,16 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
   const [showBookmarksPopover, setShowBookmarksPopover] = useState(false);
   const [draftLabel, setDraftLabel] = useState('');
   const lastRemoteUpdatedAtRef = useRef<number>(0);
+  const pendingSyncRef = useRef<AudioPlaybackState | null>(null);
   const prevSyncEnabledRef = useRef<boolean>(syncEnabled);
+  const serverClockOffsetRef = useRef<number>(serverClockOffsetMs);
+  serverClockOffsetRef.current = serverClockOffsetMs;
+  const seekBroadcastTimerRef = useRef<number | null>(null);
+  const lastSeekBroadcastAtRef = useRef<number>(0);
+  const latestPendingSeekRef = useRef<{
+    isPlaying: boolean;
+    time: number;
+  } | null>(null);
 
   const isStudentLocked = syncEnabled && !isTeacherHost;
 
@@ -76,11 +89,26 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
     setShowBookmarksPopover(false);
     setDraftLabel('');
     lastRemoteUpdatedAtRef.current = 0;
+    pendingSyncRef.current = null;
+    latestPendingSeekRef.current = null;
+    if (seekBroadcastTimerRef.current !== null) {
+      window.clearTimeout(seekBroadcastTimerRef.current);
+      seekBroadcastTimerRef.current = null;
+    }
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.currentTime = 0;
     }
   }, [audio?.url]);
+
+  useEffect(() => {
+    return () => {
+      if (seekBroadcastTimerRef.current !== null) {
+        window.clearTimeout(seekBroadcastTimerRef.current);
+        seekBroadcastTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Close bookmark popover on outside click / Escape
   useEffect(() => {
@@ -106,15 +134,20 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
     };
   }, [showBookmarksPopover]);
 
-  // Broadcast current teacher state immediately if Sync Audio is toggled ON mid-track
+  // Broadcast current teacher state immediately if Sync Audio is toggled ON mid-track,
+  // and clear student dedupe state so student snaps immediately to teacher's position.
   useEffect(() => {
     const wasEnabled = prevSyncEnabledRef.current;
     prevSyncEnabledRef.current = syncEnabled;
-    if (syncEnabled && !wasEnabled && isTeacherHost && audioRef.current) {
-      onBroadcastAudioSync?.(
-        !audioRef.current.paused,
-        audioRef.current.currentTime
-      );
+    if (syncEnabled && !wasEnabled) {
+      if (isTeacherHost && audioRef.current) {
+        onBroadcastAudioSync?.(
+          !audioRef.current.paused && !audioRef.current.ended,
+          audioRef.current.currentTime
+        );
+      } else if (!isTeacherHost) {
+        lastRemoteUpdatedAtRef.current = 0;
+      }
     }
   }, [syncEnabled, isTeacherHost, onBroadcastAudioSync]);
 
@@ -125,61 +158,78 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
     }
   }, [isStudentLocked]);
 
+  const applyRemotePlaybackSync = useCallback(
+    (playback: AudioPlaybackState, forceSeek = false) => {
+      const el = audioRef.current;
+      if (!el) {
+        pendingSyncRef.current = playback;
+        return;
+      }
+
+      const mediaDuration =
+        Number.isFinite(el.duration) && el.duration > 0 ? el.duration : undefined;
+      const targetTime = computeSyncedAudioTargetTime(
+        playback,
+        Date.now(),
+        serverClockOffsetRef.current,
+        mediaDuration
+      );
+
+      // HTMLAudioElement silently ignores setting currentTime when readyState < 1 (HAVE_METADATA).
+      // Queue it so onLoadedMetadata / onCanPlay applies the exact seek once metadata arrives.
+      if (el.readyState < 1) {
+        pendingSyncRef.current = playback;
+        setCurrentTime(targetTime);
+        return;
+      }
+
+      pendingSyncRef.current = null;
+      lastRemoteUpdatedAtRef.current = playback.updatedAt;
+
+      if (
+        forceSeek ||
+        shouldSeekSyncedAudio(el.currentTime, targetTime, playback.isPlaying)
+      ) {
+        el.currentTime = targetTime;
+        setCurrentTime(targetTime);
+      }
+
+      if (playback.isPlaying && el.paused) {
+        el.play()
+          .then(() => {
+            setIsPlaying(true);
+            setAutoplayBlocked(false);
+          })
+          .catch(() => {
+            setIsPlaying(false);
+            setAutoplayBlocked(true);
+          });
+      } else if (!playback.isPlaying && !el.paused) {
+        el.pause();
+        setIsPlaying(false);
+        setAutoplayBlocked(false);
+      }
+    },
+    []
+  );
+
   // Apply remote teacher playback sync on student side
   useEffect(() => {
     if (!syncEnabled || isTeacherHost || !remotePlayback || !audio) return;
-    if (remotePlayback.updatedAt <= lastRemoteUpdatedAtRef.current) return;
-    lastRemoteUpdatedAtRef.current = remotePlayback.updatedAt;
-
-    const el = audioRef.current;
-    if (!el) return;
-
-    const elapsedSec = remotePlayback.isPlaying
-      ? Math.max(0, (Date.now() - remotePlayback.updatedAt) / 1000)
-      : 0;
-    const targetTime = remotePlayback.currentTime + elapsedSec;
-
-    if (Math.abs(el.currentTime - targetTime) > 0.65 && Number.isFinite(targetTime)) {
-      el.currentTime = targetTime;
-      setCurrentTime(targetTime);
+    if (
+      remotePlayback.updatedAt <= lastRemoteUpdatedAtRef.current &&
+      pendingSyncRef.current?.updatedAt !== remotePlayback.updatedAt
+    ) {
+      return;
     }
-
-    if (remotePlayback.isPlaying && el.paused) {
-      el.play()
-        .then(() => {
-          setIsPlaying(true);
-          setAutoplayBlocked(false);
-        })
-        .catch(() => {
-          setIsPlaying(false);
-          setAutoplayBlocked(true);
-        });
-    } else if (!remotePlayback.isPlaying && !el.paused) {
-      el.pause();
-      setIsPlaying(false);
-      setAutoplayBlocked(false);
-    }
-  }, [syncEnabled, isTeacherHost, remotePlayback, audio]);
+    applyRemotePlaybackSync(remotePlayback);
+  }, [syncEnabled, isTeacherHost, remotePlayback, audio, applyRemotePlaybackSync]);
 
   // If browser blocked autoplay on student side, resume automatically on next page interaction
   useEffect(() => {
     if (!autoplayBlocked || !isStudentLocked || !remotePlayback?.isPlaying) return;
     const unlock = () => {
-      const el = audioRef.current;
-      if (!el) return;
-      const elapsedSec = Math.max(
-        0,
-        (Date.now() - remotePlayback.updatedAt) / 1000
-      );
-      el.currentTime = remotePlayback.currentTime + elapsedSec;
-      el.play()
-        .then(() => {
-          setIsPlaying(true);
-          setAutoplayBlocked(false);
-        })
-        .catch(() => {
-          // Wait for another gesture
-        });
+      applyRemotePlaybackSync(remotePlayback, true);
     };
     window.addEventListener('pointerdown', unlock, { once: true });
     window.addEventListener('keydown', unlock, { once: true });
@@ -187,13 +237,55 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
       window.removeEventListener('pointerdown', unlock);
       window.removeEventListener('keydown', unlock);
     };
-  }, [autoplayBlocked, isStudentLocked, remotePlayback]);
+  }, [autoplayBlocked, isStudentLocked, remotePlayback, applyRemotePlaybackSync]);
 
   if (!audio) {
     return null;
   }
 
-  const seekToTime = (nextTime: number) => {
+  const flushSeekBroadcast = () => {
+    if (seekBroadcastTimerRef.current !== null) {
+      window.clearTimeout(seekBroadcastTimerRef.current);
+      seekBroadcastTimerRef.current = null;
+    }
+    const pending = latestPendingSeekRef.current;
+    if (pending && syncEnabled && isTeacherHost) {
+      latestPendingSeekRef.current = null;
+      lastSeekBroadcastAtRef.current = Date.now();
+      onBroadcastAudioSync?.(pending.isPlaying, pending.time);
+    }
+  };
+
+  const broadcastSeekThrottled = (
+    playing: boolean,
+    time: number,
+    immediate: boolean
+  ) => {
+    if (!syncEnabled || !isTeacherHost) return;
+    if (immediate) {
+      latestPendingSeekRef.current = null;
+      if (seekBroadcastTimerRef.current !== null) {
+        window.clearTimeout(seekBroadcastTimerRef.current);
+        seekBroadcastTimerRef.current = null;
+      }
+      lastSeekBroadcastAtRef.current = Date.now();
+      onBroadcastAudioSync?.(playing, time);
+      return;
+    }
+    const now = Date.now();
+    latestPendingSeekRef.current = { isPlaying: playing, time };
+    if (now - lastSeekBroadcastAtRef.current >= 90) {
+      flushSeekBroadcast();
+      return;
+    }
+    if (seekBroadcastTimerRef.current === null) {
+      seekBroadcastTimerRef.current = window.setTimeout(() => {
+        flushSeekBroadcast();
+      }, 90);
+    }
+  };
+
+  const seekToTime = (nextTime: number, immediateBroadcast = true) => {
     if (isStudentLocked) return;
     const el = audioRef.current;
     const clamped =
@@ -203,9 +295,11 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
     setCurrentTime(clamped);
     if (el && Number.isFinite(clamped)) {
       el.currentTime = clamped;
-      if (syncEnabled && isTeacherHost) {
-        onBroadcastAudioSync?.(!el.paused && !el.ended, clamped);
-      }
+      broadcastSeekThrottled(
+        !el.paused && !el.ended,
+        clamped,
+        immediateBroadcast
+      );
     }
   };
 
@@ -214,35 +308,29 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
     const el = audioRef.current;
     if (!el) return;
     if (el.paused) {
-      if (syncEnabled && isTeacherHost) {
-        onBroadcastAudioSync?.(true, el.currentTime);
-      }
+      broadcastSeekThrottled(true, el.currentTime, true);
       try {
         await el.play();
         setIsPlaying(true);
         setAutoplayBlocked(false);
       } catch {
         setIsPlaying(false);
-        if (syncEnabled && isTeacherHost) {
-          onBroadcastAudioSync?.(false, el.currentTime);
-        }
+        broadcastSeekThrottled(false, el.currentTime, true);
       }
     } else {
       el.pause();
       setIsPlaying(false);
-      if (syncEnabled && isTeacherHost) {
-        onBroadcastAudioSync?.(false, el.currentTime);
-      }
+      broadcastSeekThrottled(false, el.currentTime, true);
     }
   };
 
   const handleRestart = () => {
     if (isStudentLocked) return;
-    seekToTime(0);
+    seekToTime(0, true);
   };
 
   const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
-    seekToTime(Number(e.target.value));
+    seekToTime(Number(e.target.value), false);
   };
 
   const handleToggleMute = () => {
@@ -290,6 +378,17 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
         onLoadedMetadata={(e) => {
           const d = e.currentTarget.duration;
           if (Number.isFinite(d)) setDuration(d);
+          if (syncEnabled && !isTeacherHost) {
+            const pending = pendingSyncRef.current ?? remotePlayback;
+            if (pending) {
+              applyRemotePlaybackSync(pending, true);
+            }
+          }
+        }}
+        onCanPlay={() => {
+          if (syncEnabled && !isTeacherHost && pendingSyncRef.current) {
+            applyRemotePlaybackSync(pendingSyncRef.current, true);
+          }
         }}
         onDurationChange={(e) => {
           const d = e.currentTarget.duration;
@@ -344,6 +443,9 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
             step={0.1}
             value={duration > 0 ? currentTime : 0}
             onChange={handleSeek}
+            onPointerUp={flushSeekBroadcast}
+            onKeyUp={flushSeekBroadcast}
+            onBlur={flushSeekBroadcast}
             disabled={isStudentLocked || duration <= 0}
             className="audio-slider"
             data-testid="audio-progress-slider"

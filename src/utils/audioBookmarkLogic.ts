@@ -1,4 +1,4 @@
-import type { AudioBookmark } from '../types';
+import type { AudioBookmark, AudioPlaybackState } from '../types';
 
 export const MAX_AUDIO_BOOKMARKS = 40;
 
@@ -91,4 +91,44 @@ export function getActiveBookmarkId(
     }
   }
   return activeId;
+}
+
+/**
+ * Computes the expected audio playback timestamp on a student's device using
+ * `serverClockOffsetMs` (`serverTime - clientTime`) so clock skew across devices
+ * never shifts synced seek positions.
+ */
+export function computeSyncedAudioTargetTime(
+  playback: Pick<AudioPlaybackState, 'isPlaying' | 'currentTime' | 'updatedAt'>,
+  clientNowMs: number,
+  serverClockOffsetMs: number = 0,
+  durationSec?: number
+): number {
+  const baseTime =
+    typeof playback.currentTime === 'number' && Number.isFinite(playback.currentTime)
+      ? Math.max(0, playback.currentTime)
+      : 0;
+  const elapsedSec = playback.isPlaying
+    ? Math.max(0, (clientNowMs + serverClockOffsetMs - playback.updatedAt) / 1000)
+    : 0;
+  const target = baseTime + elapsedSec;
+  if (typeof durationSec === 'number' && Number.isFinite(durationSec) && durationSec > 0) {
+    return Math.min(durationSec, target);
+  }
+  return target;
+}
+
+/**
+ * Determines whether a student audio element should seek to `targetTime` to match teacher state.
+ * Uses tighter tolerance while paused so short seeks and replay-to-zero always snap cleanly.
+ */
+export function shouldSeekSyncedAudio(
+  localTime: number,
+  targetTime: number,
+  isPlaying: boolean
+): boolean {
+  if (!Number.isFinite(targetTime)) return false;
+  if (!Number.isFinite(localTime)) return true;
+  const threshold = isPlaying ? 0.45 : 0.12;
+  return Math.abs(localTime - targetTime) > threshold;
 }

@@ -482,6 +482,9 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
         }
 
         if (msgType === 'audio_sync') {
+          if (typeof msg.serverTime === 'number' && Number.isFinite(msg.serverTime)) {
+            setServerClockOffsetMs(msg.serverTime - Date.now());
+          }
           const playback = msg.audioPlayback as AudioPlaybackState;
           setRoom((prev) =>
             prev ? { ...prev, audioPlayback: playback } : prev

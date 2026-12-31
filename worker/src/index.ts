@@ -2903,6 +2903,8 @@ export class ClassroomRoom extends DurableObject<Env> {
 
     if (msgType === 'audio_sync') {
       if (attachment.role !== 'teacher') return;
+      const prevPlayback = this.getAudioPlayback(meta);
+      const now = Date.now();
       const isPlaying = Boolean(msg.isPlaying);
       const currentTime =
         typeof msg.currentTime === 'number' && Number.isFinite(msg.currentTime)
@@ -2911,13 +2913,16 @@ export class ClassroomRoom extends DurableObject<Env> {
       const playback: AudioPlaybackState = {
         isPlaying,
         currentTime,
-        updatedAt: Date.now(),
+        updatedAt: Math.max(now, prevPlayback.updatedAt + 1),
       };
       this.sql.exec(
         'UPDATE room_meta SET audio_playback_json = ? WHERE id = 1',
         JSON.stringify(playback)
       );
-      this.broadcastAll({ type: 'audio_sync', audioPlayback: playback }, ws);
+      this.broadcastAll(
+        { type: 'audio_sync', audioPlayback: playback, serverTime: now },
+        ws
+      );
       return;
     }
 
