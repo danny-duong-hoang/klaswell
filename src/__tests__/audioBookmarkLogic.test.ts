@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AUDIO_SPEED_OPTIONS,
   computeSyncedAudioTargetTime,
   formatAudioTime,
   getActiveBookmarkId,
+  normalizeAudioLoopRange,
+  normalizeAudioPlaybackRate,
   removeAudioBookmark,
   sanitizeAudioBookmarks,
   shouldSeekSyncedAudio,
@@ -105,5 +108,52 @@ describe('Listening Audio Bookmarks logic', () => {
     // Playing: 0.45s tolerance avoids micro-stutter while catching real seeks
     expect(shouldSeekSyncedAudio(25.2, 25.4, true)).toBe(false);
     expect(shouldSeekSyncedAudio(25.0, 26.0, true)).toBe(true);
+  });
+
+  it('normalizes playback speed, A-B loop ranges, and wraps synced time inside loops', () => {
+    expect(AUDIO_SPEED_OPTIONS).toContain(1);
+    expect(normalizeAudioPlaybackRate(undefined)).toBe(1);
+    expect(normalizeAudioPlaybackRate(0.2)).toBe(0.5);
+    expect(normalizeAudioPlaybackRate(3.0)).toBe(2.0);
+    expect(normalizeAudioPlaybackRate(1.25)).toBe(1.25);
+
+    expect(normalizeAudioLoopRange(10, 10.2)).toBeNull(); // < 0.5s rejected
+    expect(normalizeAudioLoopRange(10.04, 20.06)).toEqual({
+      startSec: 10,
+      endSec: 20.1,
+    });
+
+    // At 1.25x speed for 4s elapsed from 10s -> 15s
+    expect(
+      computeSyncedAudioTargetTime(
+        {
+          isPlaying: true,
+          currentTime: 10,
+          updatedAt: 100_000,
+          playbackRate: 1.25,
+        },
+        104_000,
+        0,
+        120
+      )
+    ).toBe(15);
+
+    // Looping A-B [10s..20s] wraps cleanly after passing endSec
+    // 12s elapsed at 1x from 10s = 22s -> wraps into 10 + (12 % 10) = 12s
+    expect(
+      computeSyncedAudioTargetTime(
+        {
+          isPlaying: true,
+          currentTime: 10,
+          updatedAt: 100_000,
+          playbackRate: 1,
+          loopStartSec: 10,
+          loopEndSec: 20,
+        },
+        112_000,
+        0,
+        120
+      )
+    ).toBe(12);
   });
 });

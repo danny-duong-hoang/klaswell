@@ -3333,6 +3333,11 @@ export const App: React.FC = () => {
                 remotePlayback={liveRoom?.audioPlayback ?? null}
                 serverClockOffsetMs={serverClockOffsetMs}
                 onBroadcastAudioSync={sendAudioSync}
+                onAudioBlockedChange={
+                  liveSession?.role === 'student'
+                    ? (blocked) => sendStudentStatus({ audioBlocked: blocked })
+                    : undefined
+                }
                 bookmarks={activeAudioBookmarks}
                 canEditBookmarks={!liveSession || liveSession.role === 'teacher'}
                 onChangeBookmarks={handleUpdateAudioBookmarks}
@@ -3485,6 +3490,11 @@ export const App: React.FC = () => {
                 remotePlayback={liveRoom?.audioPlayback ?? null}
                 serverClockOffsetMs={serverClockOffsetMs}
                 onBroadcastAudioSync={sendAudioSync}
+                onAudioBlockedChange={
+                  liveSession?.role === 'student'
+                    ? (blocked) => sendStudentStatus({ audioBlocked: blocked })
+                    : undefined
+                }
                 bookmarks={activeAudioBookmarks}
                 canEditBookmarks={!liveSession || liveSession.role === 'teacher'}
                 onChangeBookmarks={handleUpdateAudioBookmarks}

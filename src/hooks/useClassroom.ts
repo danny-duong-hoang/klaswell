@@ -661,11 +661,20 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
   );
 
   const sendAudioSync = useCallback(
-    (isPlaying: boolean, currentTime: number) => {
+    (
+      isPlaying: boolean,
+      currentTime: number,
+      options?: {
+        playbackRate?: number;
+        loopStartSec?: number | null;
+        loopEndSec?: number | null;
+      }
+    ) => {
       sendMessage({
         type: 'audio_sync',
         isPlaying,
         currentTime,
+        ...(options ?? {}),
       });
     },
     [sendMessage]
@@ -686,10 +695,12 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
       currentPageIndex?: number;
       submitted?: boolean;
       handRaised?: boolean;
+      audioBlocked?: boolean;
     }) => {
       if (
         patch.submitted === undefined &&
         patch.handRaised === undefined &&
+        patch.audioBlocked === undefined &&
         typeof patch.currentPageIndex === 'number'
       ) {
         const normalizedPage = Math.max(0, Math.floor(patch.currentPageIndex));

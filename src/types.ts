@@ -307,6 +307,9 @@ export interface AudioPlaybackState {
   isPlaying: boolean;
   currentTime: number;
   updatedAt: number;
+  playbackRate?: number;
+  loopStartSec?: number | null;
+  loopEndSec?: number | null;
 }
 
 export interface ParticipantInfo {
@@ -318,6 +321,7 @@ export interface ParticipantInfo {
   submittedAt: number | null;
   handRaisedAt?: number | null;
   trophiesCount?: number;
+  audioBlocked?: boolean;
   updatedAt: number;
 }
 

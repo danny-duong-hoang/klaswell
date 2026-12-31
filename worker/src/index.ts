@@ -66,6 +66,9 @@ export interface AudioPlaybackState {
   isPlaying: boolean;
   currentTime: number;
   updatedAt: number;
+  playbackRate?: number;
+  loopStartSec?: number | null;
+  loopEndSec?: number | null;
 }
 
 export interface ParticipantInfo {
@@ -77,6 +80,7 @@ export interface ParticipantInfo {
   submittedAt: number | null;
   handRaisedAt: number | null;
   trophiesCount: number;
+  audioBlocked?: boolean;
   updatedAt: number;
 }
 
@@ -135,6 +139,7 @@ interface SocketAttachment {
   viewPageIndex?: number;
   viewSecondaryPageIndex?: number | null;
   viewUpdatedAt?: number;
+  audioBlocked?: boolean;
 }
 
 interface ViewPresenceItem {
@@ -199,6 +204,9 @@ const DEFAULT_AUDIO_PLAYBACK: AudioPlaybackState = {
   isPlaying: false,
   currentTime: 0,
   updatedAt: 0,
+  playbackRate: 1,
+  loopStartSec: null,
+  loopEndSec: null,
 };
 
 const ROOM_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours inactivity cleanup
@@ -758,6 +766,17 @@ export class ClassroomRoom extends DurableObject<Env> {
 
   private listParticipants(exceptWs?: WebSocket): ParticipantInfo[] {
     const onlineSet = this.getOnlineParticipantIds(exceptWs);
+    const audioBlockedIds = new Set<string>();
+    for (const ws of this.ctx.getWebSockets()) {
+      if (ws === exceptWs) continue;
+      if (typeof ws.readyState === 'number' && ws.readyState !== WebSocket.OPEN) {
+        continue;
+      }
+      const att = ws.deserializeAttachment() as SocketAttachment | null;
+      if (att?.role === 'student' && att.audioBlocked && att.participantId) {
+        audioBlockedIds.add(att.participantId);
+      }
+    }
     const rows = this.sql
       .exec<{
         id: string;
@@ -784,6 +803,7 @@ export class ClassroomRoom extends DurableObject<Env> {
       submittedAt: r.submitted_at,
       handRaisedAt: r.hand_raised_at ?? null,
       trophiesCount: typeof r.trophies_count === 'number' ? r.trophies_count : 0,
+      audioBlocked: audioBlockedIds.has(r.id),
       updatedAt: r.updated_at,
     }));
   }
@@ -2910,10 +2930,35 @@ export class ClassroomRoom extends DurableObject<Env> {
         typeof msg.currentTime === 'number' && Number.isFinite(msg.currentTime)
           ? Math.max(0, msg.currentTime)
           : 0;
+      const playbackRate =
+        typeof msg.playbackRate === 'number' && Number.isFinite(msg.playbackRate)
+          ? Math.round(Math.max(0.5, Math.min(2.0, msg.playbackRate)) * 100) / 100
+          : (prevPlayback.playbackRate ?? 1);
+      let loopStartSec: number | null = prevPlayback.loopStartSec ?? null;
+      let loopEndSec: number | null = prevPlayback.loopEndSec ?? null;
+      if (msg.loopStartSec === null || msg.loopEndSec === null) {
+        loopStartSec = null;
+        loopEndSec = null;
+      } else if (
+        typeof msg.loopStartSec === 'number' &&
+        typeof msg.loopEndSec === 'number' &&
+        Number.isFinite(msg.loopStartSec) &&
+        Number.isFinite(msg.loopEndSec)
+      ) {
+        const s = Math.max(0, Math.round(msg.loopStartSec * 10) / 10);
+        const e = Math.round(msg.loopEndSec * 10) / 10;
+        if (e - s >= 0.5) {
+          loopStartSec = s;
+          loopEndSec = e;
+        }
+      }
       const playback: AudioPlaybackState = {
         isPlaying,
         currentTime,
         updatedAt: Math.max(now, prevPlayback.updatedAt + 1),
+        playbackRate,
+        loopStartSec,
+        loopEndSec,
       };
       this.sql.exec(
         'UPDATE room_meta SET audio_playback_json = ? WHERE id = 1',
@@ -3083,6 +3128,10 @@ export class ClassroomRoom extends DurableObject<Env> {
             ? [now, now, attachment.participantId]
             : [now, attachment.participantId])
         );
+      }
+      if (typeof msg.audioBlocked === 'boolean') {
+        attachment.audioBlocked = msg.audioBlocked;
+        ws.serializeAttachment(attachment);
       }
       this.broadcastPresence();
     }

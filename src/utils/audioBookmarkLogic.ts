@@ -93,17 +93,51 @@ export function getActiveBookmarkId(
   return activeId;
 }
 
+export const AUDIO_SPEED_OPTIONS = [0.75, 0.9, 1, 1.15, 1.25] as const;
+
+export function normalizeAudioPlaybackRate(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return 1;
+  const clamped = Math.max(0.5, Math.min(2.0, raw));
+  return Math.round(clamped * 100) / 100;
+}
+
+export function normalizeAudioLoopRange(
+  startSec: unknown,
+  endSec: unknown
+): { startSec: number; endSec: number } | null {
+  if (
+    typeof startSec !== 'number' ||
+    typeof endSec !== 'number' ||
+    !Number.isFinite(startSec) ||
+    !Number.isFinite(endSec)
+  ) {
+    return null;
+  }
+  const start = Math.max(0, Math.round(startSec * 10) / 10);
+  const end = Math.round(endSec * 10) / 10;
+  if (end - start < 0.5) return null;
+  return { startSec: start, endSec: end };
+}
+
 /**
  * Computes the expected audio playback timestamp on a student's device using
- * `serverClockOffsetMs` (`serverTime - clientTime`) so clock skew across devices
- * never shifts synced seek positions.
+ * `serverClockOffsetMs` (`serverTime - clientTime`), `playbackRate`, and optional A-B loop wrapping.
  */
 export function computeSyncedAudioTargetTime(
-  playback: Pick<AudioPlaybackState, 'isPlaying' | 'currentTime' | 'updatedAt'>,
+  playback: Pick<
+    AudioPlaybackState,
+    | 'isPlaying'
+    | 'currentTime'
+    | 'updatedAt'
+    | 'playbackRate'
+    | 'loopStartSec'
+    | 'loopEndSec'
+  >,
   clientNowMs: number,
   serverClockOffsetMs: number = 0,
   durationSec?: number
 ): number {
+  const rate = normalizeAudioPlaybackRate(playback.playbackRate);
   const baseTime =
     typeof playback.currentTime === 'number' && Number.isFinite(playback.currentTime)
       ? Math.max(0, playback.currentTime)
@@ -111,7 +145,17 @@ export function computeSyncedAudioTargetTime(
   const elapsedSec = playback.isPlaying
     ? Math.max(0, (clientNowMs + serverClockOffsetMs - playback.updatedAt) / 1000)
     : 0;
-  const target = baseTime + elapsedSec;
+  let target = baseTime + elapsedSec * rate;
+
+  const loop = normalizeAudioLoopRange(
+    playback.loopStartSec,
+    playback.loopEndSec
+  );
+  if (playback.isPlaying && loop && target >= loop.endSec) {
+    const span = loop.endSec - loop.startSec;
+    target = loop.startSec + ((target - loop.startSec) % span);
+  }
+
   if (typeof durationSec === 'number' && Number.isFinite(durationSec) && durationSec > 0) {
     return Math.min(durationSec, target);
   }

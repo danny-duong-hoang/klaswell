@@ -29,6 +29,7 @@ import {
   UserMinus,
   Users,
   Volume2,
+  VolumeX,
   Wrench,
 } from 'lucide-react';
 import type { LiveRole, ParticipantInfo, RoomControls } from '../types';
@@ -1209,6 +1210,15 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
                           title={`${st.name} đang giơ tay`}
                         >
                           <Hand size={10} />
+                        </span>
+                      )}
+                      {st.online && st.audioBlocked && (
+                        <span
+                          className="roster-audio-blocked-tag"
+                          data-testid={`roster-audio-blocked-${st.id}`}
+                          title={`${st.name} chưa bật được loa (trình duyệt chặn tự phát) — nhắc HS chạm vào màn hình`}
+                        >
+                          <VolumeX size={10} />
                         </span>
                       )}
                       {isIndividuallyLocked && (

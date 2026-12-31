@@ -7968,6 +7968,16 @@ textarea {
   animation: handPulse 1.6s ease-in-out infinite;
 }
 
+.roster-audio-blocked-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 5px;
+  border-radius: 999px;
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
 .roster-trophy-tag {
   display: inline-flex;
   align-items: center;
@@ -8368,6 +8378,265 @@ textarea {
 .audio-bookmark-del-btn:hover {
   background: #fef2f2;
   color: #dc2626;
+}
+
+.audio-step-btn {
+  height: 30px;
+  padding: 0 7px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-size: 0.74rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.audio-step-btn:hover {
+  background: #e2e8f0;
+}
+
+.audio-popover-wrap {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.audio-compact-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1.5px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-size: 0.75rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.audio-compact-pill:hover:not(:disabled),
+.audio-compact-pill.is-open {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+
+.audio-compact-pill.is-active {
+  background: #dbeafe;
+  border-color: #60a5fa;
+  color: #1d4ed8;
+}
+
+.audio-compact-pill.is-loop-pending {
+  background: #fef3c7;
+  border-color: #f59e0b;
+  color: #92400e;
+}
+
+.audio-compact-pill.is-loop-active {
+  background: #dcfce7;
+  border-color: #22c55e;
+  color: #15803d;
+}
+
+.audio-compact-pill:disabled {
+  opacity: 0.85;
+  cursor: default;
+}
+
+.audio-mini-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  padding: 8px;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1.5px solid #cbd5e1;
+  box-shadow: 0 14px 32px rgba(15, 23, 42, 0.2);
+  z-index: 82;
+}
+
+.audio-speed-popover {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.audio-speed-option {
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 0.77rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.audio-speed-option:hover {
+  background: #eff6ff;
+  border-color: #93c5fd;
+}
+
+.audio-speed-option.is-active {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+}
+
+.audio-loop-popover {
+  width: 248px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.audio-loop-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.78rem;
+  color: #0f172a;
+}
+
+.audio-loop-popover-head span {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #475569;
+  font-variant-numeric: tabular-nums;
+}
+
+.audio-loop-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.audio-loop-btn {
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #1e293b;
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.audio-loop-btn:hover:not(:disabled) {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+
+.audio-loop-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.audio-loop-clear-btn {
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  color: #b91c1c;
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.audio-volume-popover {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+}
+
+.audio-volume-mute-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+  cursor: pointer;
+}
+
+.audio-volume-slider {
+  width: 96px;
+  accent-color: #2563eb;
+  cursor: pointer;
+}
+
+.audio-volume-pct {
+  min-width: 34px;
+  text-align: right;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #334155;
+  font-variant-numeric: tabular-nums;
+}
+
+.audio-loop-range-bar {
+  position: absolute;
+  top: 50%;
+  height: 8px;
+  margin-top: -4px;
+  border-radius: 999px;
+  background: rgba(34, 197, 94, 0.35);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.audio-loop-pin {
+  position: absolute;
+  top: 50%;
+  width: 3px;
+  height: 14px;
+  margin-left: -1.5px;
+  margin-top: -7px;
+  border-radius: 2px;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.audio-loop-pin.is-a {
+  background: #16a34a;
+}
+
+.audio-loop-pin.is-b {
+  background: #dc2626;
+}
+
+.audio-bookmark-loop-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: #64748b;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.audio-bookmark-loop-btn:hover {
+  background: #dcfce7;
+  color: #15803d;
 }
 
 /* --- Lesson Library (.klaswell) & Class Overview / Parallel Grid --- */
