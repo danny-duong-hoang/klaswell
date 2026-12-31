@@ -95,8 +95,9 @@ textarea {
 }
 
 .header-audio-slot {
-  flex: 1 1 260px;
-  max-width: 530px;
+  flex: 1 1 360px;
+  max-width: 640px;
+  min-width: 0;
   display: flex;
   justify-content: center;
 }
@@ -143,6 +144,10 @@ textarea {
   border-bottom: 1.5px solid var(--border-subtle);
   position: relative;
   z-index: 40;
+}
+
+.student-fullscreen-audio-strip .header-audio-slot {
+  max-width: 720px;
 }
 
 .teacher-toggle-btn {
@@ -198,9 +203,13 @@ textarea {
 .audio-player-bar {
   display: flex;
   align-items: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 6px;
+  row-gap: 6px;
   width: 100%;
-  padding: 6px 12px;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 5px 10px;
   border-radius: 14px;
   background: #f1f5f9;
   border: 1.5px solid #cbd5e1;
@@ -209,13 +218,13 @@ textarea {
 .audio-play-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 8px 16px;
-  border-radius: 10px;
+  gap: 5px;
+  padding: 6px 12px;
+  border-radius: 9px;
   border: none;
   background: var(--brand-blue);
   color: #ffffff;
-  font-size: 0.95rem;
+  font-size: 0.88rem;
   font-weight: 700;
   cursor: pointer;
   flex-shrink: 0;
@@ -235,9 +244,9 @@ textarea {
 }
 
 .audio-icon-btn {
-  width: 36px;
-  height: 36px;
-  border-radius: 9px;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
   border: 1px solid #cbd5e1;
   background: #ffffff;
   color: #334155;
@@ -255,17 +264,17 @@ textarea {
 .audio-progress-group {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex: 1;
-  min-width: 120px;
+  gap: 6px;
+  flex: 1 1 120px;
+  min-width: 110px;
 }
 
 .audio-time {
-  font-size: 0.82rem;
+  font-size: 0.78rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: #334155;
-  min-width: 34px;
+  min-width: 30px;
   text-align: center;
 }
 
@@ -8115,7 +8124,7 @@ textarea {
 .audio-slider-wrap {
   position: relative;
   flex: 1;
-  min-width: 80px;
+  min-width: 60px;
   display: flex;
   align-items: center;
 }
@@ -8161,12 +8170,13 @@ textarea {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 5px 9px;
+  height: 30px;
+  padding: 0 8px;
   border-radius: 999px;
   border: 1.5px solid #cbd5e1;
   background: #ffffff;
   color: #334155;
-  font-size: 0.77rem;
+  font-size: 0.76rem;
   font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
