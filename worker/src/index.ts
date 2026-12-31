@@ -855,18 +855,58 @@ export class ClassroomRoom extends DurableObject<Env> {
     return result;
   }
 
-  private buildRoomSummary(meta: RoomMetaRow) {
+  private listAllowedPagesForRole(
+    meta: RoomMetaRow,
+    role: 'teacher' | 'student',
+    controlsOverride?: RoomControls
+  ): RoomPageMeta[] {
+    const allPages = this.listPagesMeta();
+    if (role !== 'student') return allPages;
+    const controls = controlsOverride ?? this.getControls(meta);
+    if (!Array.isArray(controls.allowedPageIds)) return allPages;
+    const allowedSet = new Set(controls.allowedPageIds);
+    return allPages.filter((p) => allowedSet.has(p.id));
+  }
+
+  private buildRoomSummaryForRole(
+    meta: RoomMetaRow,
+    role: 'teacher' | 'student'
+  ) {
+    const controls = this.getControls(meta);
     return {
       code: meta.code,
       title: meta.title,
       teacherName: meta.teacher_name,
       assetsVersion: meta.assets_version,
-      controls: this.getControls(meta),
+      controls,
       audioPlayback: this.getAudioPlayback(meta),
-      pages: this.listPagesMeta(),
+      pages: this.listAllowedPagesForRole(meta, role, controls),
       audio: this.getAudioMeta(),
       createdAt: meta.created_at,
     };
+  }
+
+  private buildRoomSummary(meta: RoomMetaRow) {
+    return this.buildRoomSummaryForRole(meta, 'teacher');
+  }
+
+  private broadcastAssetsUpdated(meta: RoomMetaRow): void {
+    const teacherPayload = JSON.stringify({
+      type: 'assets_updated',
+      room: this.buildRoomSummaryForRole(meta, 'teacher'),
+    });
+    const studentPayload = JSON.stringify({
+      type: 'assets_updated',
+      room: this.buildRoomSummaryForRole(meta, 'student'),
+    });
+    for (const ws of this.ctx.getWebSockets()) {
+      const att = ws.deserializeAttachment() as SocketAttachment | null;
+      try {
+        ws.send(att?.role === 'teacher' ? teacherPayload : studentPayload);
+      } catch {
+        // Ignore stale socket
+      }
+    }
   }
 
   private broadcastAll(payload: unknown, exceptWs?: WebSocket): void {
@@ -1966,7 +2006,7 @@ export class ClassroomRoom extends DurableObject<Env> {
         selfParticipantId: participantId,
         selfRole: roleParam,
         serverTime: Date.now(),
-        room: this.buildRoomSummary(meta),
+        room: this.buildRoomSummaryForRole(meta, roleParam),
         participants: this.listParticipants(),
         viewers: this.listViewPresence(),
         boards: this.getBoardsMap(visibleBoardKeys),
@@ -1996,8 +2036,12 @@ export class ClassroomRoom extends DurableObject<Env> {
 
     // GET /api/rooms/:code
     if (request.method === 'GET' && /^\/api\/rooms\/[A-Z0-9]+$/i.test(pathname)) {
+      const isTeacher = await this.verifyTeacherToken(
+        meta,
+        request.headers.get('X-Teacher-Token')
+      );
       return jsonResponse({
-        room: this.buildRoomSummary(meta),
+        room: this.buildRoomSummaryForRole(meta, isTeacher ? 'teacher' : 'student'),
         participants: this.listParticipants(),
       });
     }
@@ -2051,7 +2095,7 @@ export class ClassroomRoom extends DurableObject<Env> {
       return jsonResponse({
         participantId,
         name: cleanName,
-        room: this.buildRoomSummary(meta),
+        room: this.buildRoomSummaryForRole(meta, 'student'),
       });
     }
 
@@ -2156,7 +2200,7 @@ export class ClassroomRoom extends DurableObject<Env> {
       );
       const updatedMeta = this.getRoomMeta()!;
       const summary = this.buildRoomSummary(updatedMeta);
-      this.broadcastAll({ type: 'assets_updated', room: summary });
+      this.broadcastAssetsUpdated(updatedMeta);
       return jsonResponse({ ok: true, room: summary });
     }
 
@@ -2164,6 +2208,30 @@ export class ClassroomRoom extends DurableObject<Env> {
     const pageImageMatch = pathname.match(/\/pages\/([^/]+)\/image$/);
     if (request.method === 'GET' && pageImageMatch) {
       const pageId = decodeURIComponent(pageImageMatch[1]);
+      const controls = this.getControls(meta);
+      const isRestricted = Array.isArray(controls.allowedPageIds);
+      if (isRestricted && !controls.allowedPageIds!.includes(pageId)) {
+        const token =
+          request.headers.get('X-Teacher-Token') || url.searchParams.get('token');
+        const ok = await this.verifyTeacherToken(meta, token);
+        if (!ok) {
+          return withCors(
+            new Response(
+              JSON.stringify({
+                error: 'Trang này chưa được giáo viên mở cho học sinh.',
+              }),
+              {
+                status: 403,
+                headers: {
+                  'Content-Type': 'application/json',
+                  'Cache-Control': 'no-store',
+                },
+              }
+            )
+          );
+        }
+      }
+
       const row = this.sql
         .exec<{ content_type: string; image_data: ArrayBuffer }>(
           'SELECT content_type, image_data FROM pages WHERE id = ?',
@@ -2182,7 +2250,9 @@ export class ClassroomRoom extends DurableObject<Env> {
           status: 200,
           headers: {
             'Content-Type': row.content_type || 'image/jpeg',
-            'Cache-Control': 'public, max-age=3600',
+            'Cache-Control': isRestricted
+              ? 'private, no-store'
+              : 'public, max-age=3600',
           },
         })
       );
@@ -2238,8 +2308,7 @@ export class ClassroomRoom extends DurableObject<Env> {
           'UPDATE room_meta SET assets_version = assets_version + 1 WHERE id = 1'
         );
         const updatedMeta = this.getRoomMeta()!;
-        const summary = this.buildRoomSummary(updatedMeta);
-        this.broadcastAll({ type: 'assets_updated', room: summary });
+        this.broadcastAssetsUpdated(updatedMeta);
       }
 
       return jsonResponse({ ok: true, index, total });
@@ -2260,7 +2329,7 @@ export class ClassroomRoom extends DurableObject<Env> {
       );
       const updatedMeta = this.getRoomMeta()!;
       const summary = this.buildRoomSummary(updatedMeta);
-      this.broadcastAll({ type: 'assets_updated', room: summary });
+      this.broadcastAssetsUpdated(updatedMeta);
       return jsonResponse({ ok: true, room: summary });
     }
 
@@ -2750,12 +2819,41 @@ export class ClassroomRoom extends DurableObject<Env> {
           ? this.getBoardsMap([next.spotlightBoardKey])[next.spotlightBoardKey] ?? {}
           : undefined;
 
-      this.broadcastAll({
+      const allowedPagesChanged =
+        JSON.stringify(next.allowedPageIds ?? null) !==
+        JSON.stringify(current.allowedPageIds ?? null);
+      const studentAllowedPages = allowedPagesChanged
+        ? this.listAllowedPagesForRole(meta, 'student', next)
+        : undefined;
+      const serverTime = Date.now();
+      const teacherControlsPayload = JSON.stringify({
         type: 'controls_updated',
         controls: next,
-        serverTime: Date.now(),
+        serverTime,
         ...(spotlightPages !== undefined ? { spotlightPages } : {}),
       });
+      const studentControlsPayload = JSON.stringify({
+        type: 'controls_updated',
+        controls: next,
+        serverTime,
+        ...(studentAllowedPages !== undefined
+          ? { allowedPages: studentAllowedPages }
+          : {}),
+        ...(spotlightPages !== undefined ? { spotlightPages } : {}),
+      });
+
+      for (const ws of this.ctx.getWebSockets()) {
+        const att = ws.deserializeAttachment() as SocketAttachment | null;
+        try {
+          ws.send(
+            att?.role === 'teacher'
+              ? teacherControlsPayload
+              : studentControlsPayload
+          );
+        } catch {
+          // Ignore stale socket
+        }
+      }
 
       if (spotlightPages !== undefined && next.spotlightBoardKey) {
         this.broadcastAll({
@@ -3077,7 +3175,7 @@ export class ClassroomRoom extends DurableObject<Env> {
           selfParticipantId: attachment.participantId,
           selfRole: attachment.role,
           serverTime: Date.now(),
-          room: this.buildRoomSummary(meta),
+          room: this.buildRoomSummaryForRole(meta, attachment.role),
           participants: this.listParticipants(),
           viewers: this.listViewPresence(),
           boards: this.getBoardsMap(visibleBoardKeys),

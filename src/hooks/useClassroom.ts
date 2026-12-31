@@ -5,6 +5,7 @@ import type {
   LiveRole,
   ParticipantInfo,
   RemoteCursorItem,
+  RemotePageMeta,
   RoomControls,
   RoomSummary,
   TrophyAwardedEvent,
@@ -56,7 +57,10 @@ interface UseClassroomCallbacks {
     boards: Record<string, Record<string, WorkSnapshot>>
   ) => void;
   onAssetsUpdated: (room: RoomSummary) => void;
-  onControlsUpdated: (controls: RoomControls) => void;
+  onControlsUpdated: (
+    controls: RoomControls,
+    allowedPages?: RemotePageMeta[]
+  ) => void;
   onAudioSync: (playback: AudioPlaybackState) => void;
   onTrophyAwarded?: (event: TrophyAwardedEvent) => void;
   onActionRejected?: (reason: string) => void;
@@ -446,6 +450,9 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
             setServerClockOffsetMs(msg.serverTime - Date.now());
           }
           const nextControls = msg.controls as RoomControls;
+          const nextAllowedPages = Array.isArray(msg.allowedPages)
+            ? (msg.allowedPages as RemotePageMeta[])
+            : undefined;
           const spotlightPages = msg.spotlightPages as
             | Record<string, WorkSnapshot>
             | undefined;
@@ -454,8 +461,16 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
               spotlightPages;
           }
           setControls(nextControls);
-          setRoom((prev) => (prev ? { ...prev, controls: nextControls } : prev));
-          callbacksRef.current.onControlsUpdated(nextControls);
+          setRoom((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  controls: nextControls,
+                  ...(nextAllowedPages ? { pages: nextAllowedPages } : {}),
+                }
+              : prev
+          );
+          callbacksRef.current.onControlsUpdated(nextControls, nextAllowedPages);
           return;
         }
 

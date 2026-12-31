@@ -50,14 +50,41 @@ export function buildPageRangeIds(
 }
 
 /**
+ * Resolves a page's 0-based global index in the teacher's full booklet.
+ * Uses `remoteSortOrder` when available (e.g. when a student only holds allowed pages),
+ * falling back to its index inside `allPages`.
+ */
+export function resolveGlobalPageIndex(
+  page: Pick<WorksheetPage, 'id' | 'remoteSortOrder'> | null | undefined,
+  allPages: Pick<WorksheetPage, 'id'>[]
+): number {
+  if (!page) return -1;
+  if (
+    typeof page.remoteSortOrder === 'number' &&
+    Number.isFinite(page.remoteSortOrder) &&
+    page.remoteSortOrder >= 0
+  ) {
+    return page.remoteSortOrder;
+  }
+  return allPages.findIndex((p) => p.id === page.id);
+}
+
+/**
  * Maps Teacher's global 0-based page index inside `allPages` to the corresponding
  * index inside Student's `visiblePages` (-1 if that page is hidden from the Student).
  */
 export function mapGlobalPageIndexToVisibleIndex(
-  allPages: Pick<WorksheetPage, 'id'>[],
-  visiblePages: Pick<WorksheetPage, 'id'>[],
+  allPages: Pick<WorksheetPage, 'id' | 'remoteSortOrder'>[],
+  visiblePages: Pick<WorksheetPage, 'id' | 'remoteSortOrder'>[],
   globalIndex: number
 ): number {
+  if (visiblePages.length === 0) return -1;
+  const usesRemoteSortOrder =
+    visiblePages.some((p) => typeof p.remoteSortOrder === 'number') ||
+    allPages.some((p) => typeof p.remoteSortOrder === 'number');
+  if (usesRemoteSortOrder) {
+    return visiblePages.findIndex((p) => p.remoteSortOrder === globalIndex);
+  }
   const target = allPages[globalIndex];
   if (!target) return -1;
   return visiblePages.findIndex((p) => p.id === target.id);

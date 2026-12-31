@@ -5,6 +5,7 @@ import {
   getControlsPatchForPageNavMode,
   mapGlobalPageIndexToVisibleIndex,
   normalizeAllowedPageIds,
+  resolveGlobalPageIndex,
   resolveStudentNavigationLocks,
   resolveStudentPageNavMode,
 } from '../utils/pageScopeLogic';
@@ -71,6 +72,29 @@ describe('Student allowed page scope logic', () => {
     expect(mapGlobalPageIndexToVisibleIndex(PAGES, visible, 2)).toBe(-1); // page-3 hidden
     expect(mapGlobalPageIndexToVisibleIndex(PAGES, visible, 3)).toBe(1); // page-4 -> visible[1]
     expect(mapGlobalPageIndexToVisibleIndex(PAGES, [], 1)).toBe(-1);
+
+    // When student only holds filtered pages from Worker with remoteSortOrder, global indices still map cleanly
+    const studentFilteredPages = [
+      { id: 'page-2', remoteSortOrder: 1 },
+      { id: 'page-4', remoteSortOrder: 3 },
+    ];
+    expect(
+      mapGlobalPageIndexToVisibleIndex(
+        studentFilteredPages,
+        studentFilteredPages,
+        3
+      )
+    ).toBe(1);
+    expect(
+      mapGlobalPageIndexToVisibleIndex(
+        studentFilteredPages,
+        studentFilteredPages,
+        0
+      )
+    ).toBe(-1);
+    expect(resolveGlobalPageIndex(studentFilteredPages[1], studentFilteredPages)).toBe(3);
+    expect(resolveGlobalPageIndex(PAGES[2], PAGES)).toBe(2);
+    expect(resolveGlobalPageIndex(null, PAGES)).toBe(-1);
   });
 
   it('maps unified student page navigation modes cleanly and locks navigation on follow or hold', () => {

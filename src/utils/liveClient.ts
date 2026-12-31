@@ -397,10 +397,18 @@ export async function requestOwnerRoomTeacherAccess(
 }
 
 export async function fetchLiveRoom(
-  code: string
+  code: string,
+  teacherToken?: string | null
 ): Promise<{ room: RoomSummary; participants: ParticipantInfo[] }> {
   const base = requireBaseUrl();
-  const res = await fetch(`${base}/api/rooms/${encodeURIComponent(code.trim().toUpperCase())}`);
+  const headers: Record<string, string> = {};
+  if (teacherToken) {
+    headers['X-Teacher-Token'] = teacherToken;
+  }
+  const res = await fetch(
+    `${base}/api/rooms/${encodeURIComponent(code.trim().toUpperCase())}`,
+    { headers }
+  );
   return parseJsonOrThrow(res);
 }
 
@@ -608,10 +616,15 @@ export async function deleteRoomAudio(
 export function buildPageImageUrl(
   code: string,
   pageId: string,
-  assetsVersion: number
+  assetsVersion: number,
+  teacherToken?: string | null
 ): string {
   const base = requireBaseUrl();
-  return `${base}/api/rooms/${encodeURIComponent(code.toUpperCase())}/pages/${encodeURIComponent(pageId)}/image?v=${assetsVersion}`;
+  const baseUrl = `${base}/api/rooms/${encodeURIComponent(code.trim().toUpperCase())}/pages/${encodeURIComponent(pageId)}/image?v=${assetsVersion}`;
+  if (teacherToken) {
+    return `${baseUrl}&token=${encodeURIComponent(teacherToken)}`;
+  }
+  return baseUrl;
 }
 
 export function buildRoomAudioUrl(code: string, assetsVersion: number): string {
@@ -640,12 +653,33 @@ export function buildRoomWebSocketUrl(params: {
 export async function loadRemoteRoomPages(
   code: string,
   remotePages: RemotePageMeta[],
-  assetsVersion: number
+  assetsVersion: number,
+  options?: {
+    teacherToken?: string | null;
+    existingPages?: WorksheetPage[];
+  }
 ): Promise<WorksheetPage[]> {
   const sorted = [...remotePages].sort((a, b) => a.sortOrder - b.sortOrder);
+  const existingById = new Map(
+    (options?.existingPages ?? []).map((p) => [p.id, p])
+  );
   const loaded = await Promise.all(
     sorted.map(async (meta) => {
-      const url = buildPageImageUrl(code, meta.id, assetsVersion);
+      const url = buildPageImageUrl(
+        code,
+        meta.id,
+        assetsVersion,
+        options?.teacherToken
+      );
+      const existing = existingById.get(meta.id);
+      if (existing && existing.url === url) {
+        return {
+          ...existing,
+          name: meta.name,
+          enginePreset: meta.enginePreset || 'all',
+          remoteSortOrder: meta.sortOrder,
+        } satisfies WorksheetPage;
+      }
 
       if (meta.contentType && meta.contentType.includes('json')) {
         const res = await fetch(url);
@@ -663,6 +697,7 @@ export async function loadRemoteRoomPages(
         return {
           ...page,
           enginePreset: meta.enginePreset || 'all',
+          remoteSortOrder: meta.sortOrder,
         } satisfies WorksheetPage;
       }
 
@@ -682,6 +717,7 @@ export async function loadRemoteRoomPages(
         naturalHeight: img.naturalHeight || meta.naturalHeight,
         imageElement: img,
         sourcePageNumber: meta.sourcePageNumber,
+        remoteSortOrder: meta.sortOrder,
         enginePreset: meta.enginePreset || 'all',
         pageKind: 'image',
       } satisfies WorksheetPage;

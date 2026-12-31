@@ -202,6 +202,8 @@ export interface WorksheetPage extends WorksheetAsset {
   id: string;
   /** Original 1-based page number from PDF or upload sequence */
   sourcePageNumber: number;
+  /** Original 0-based room index reported by live server (used when student receives filtered pages) */
+  remoteSortOrder?: number;
   /** Suggested task engine preset assigned to this page */
   enginePreset: EnginePresetId;
   /** Page type: 'image' (default raster PDF/image) or 'text' (interactive reading/questions) */

@@ -771,8 +771,7 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
                 <span>Đang khóa tại trang này</span>
               </span>
             )}
-            {Array.isArray(controls.allowedPageIds) &&
-              visiblePagesCount < totalPagesCount && (
+            {Array.isArray(controls.allowedPageIds) && (
                 <span
                   className="live-status-pill is-info"
                   data-testid="student-page-scope-badge"

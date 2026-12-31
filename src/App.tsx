@@ -63,6 +63,7 @@ import {
   filterVisiblePagesForRole,
   getControlsPatchForPageNavMode,
   mapGlobalPageIndexToVisibleIndex,
+  resolveGlobalPageIndex,
   resolveStudentNavigationLocks,
   resolveStudentPageNavMode,
 } from './utils/pageScopeLogic';
@@ -379,7 +380,12 @@ export const App: React.FC = () => {
   const teacherSessionRef = useRef<{
     role: 'teacher' | 'student';
     participantId: string;
+    teacherToken?: string | null;
   } | null>(null);
+  const pagesRef = useRef<WorksheetPage[]>(pages);
+  pagesRef.current = pages;
+  const liveRoomRef = useRef<RoomSummary | null>(null);
+  const assetsSyncRequestIdRef = useRef<number>(0);
 
   const clearAllBoardSyncTimers = useCallback(() => {
     for (const key of Object.keys(boardSyncTimersRef.current)) {
@@ -429,23 +435,40 @@ export const App: React.FC = () => {
   } = useWorkHistory();
 
   const applyRemoteRoomAssets = useCallback(
-    async (remoteRoom: RoomSummary, forceReloadPages: boolean) => {
+    async (
+      remoteRoom: RoomSummary,
+      forceReloadPages: boolean,
+      options?: { forceSyncPageList?: boolean }
+    ) => {
+      const shouldSyncPageList = Boolean(options?.forceSyncPageList);
       if (
         !forceReloadPages &&
+        !shouldSyncPageList &&
         remoteRoom.assetsVersion === lastLoadedAssetsVersionRef.current
       ) {
         return;
       }
       lastLoadedAssetsVersionRef.current = remoteRoom.assetsVersion;
+      const syncReqId = ++assetsSyncRequestIdRef.current;
 
       if (remoteRoom.pages.length > 0) {
         try {
           setLoadingStatus('Đang tải tài liệu lớp học...');
+          const teacherToken =
+            teacherSessionRef.current?.role === 'teacher'
+              ? teacherSessionRef.current.teacherToken ??
+                getTeacherTokenForRoom(remoteRoom.code)
+              : null;
           const loadedPages = await loadRemoteRoomPages(
             remoteRoom.code,
             remoteRoom.pages,
-            remoteRoom.assetsVersion
+            remoteRoom.assetsVersion,
+            {
+              teacherToken,
+              existingPages: pagesRef.current,
+            }
           );
+          if (syncReqId !== assetsSyncRequestIdRef.current) return;
           for (const u of pageUrlsRef.current) {
             if (u.startsWith('blob:')) URL.revokeObjectURL(u);
           }
@@ -456,7 +479,7 @@ export const App: React.FC = () => {
           );
           setRightPageIndex((prev) =>
             loadedPages.length > 1
-              ? Math.min(prev, loadedPages.length - 1)
+              ? Math.min(prev, Math.max(0, loadedPages.length - 1))
               : 0
           );
         } catch (err) {
@@ -466,14 +489,20 @@ export const App: React.FC = () => {
               : 'Không thể tải trang đề từ phòng học.'
           );
         } finally {
-          setLoadingStatus(null);
+          if (syncReqId === assetsSyncRequestIdRef.current) {
+            setLoadingStatus(null);
+          }
         }
-      } else if (forceReloadPages) {
+      } else if (forceReloadPages || shouldSyncPageList) {
         for (const u of pageUrlsRef.current) {
-          URL.revokeObjectURL(u);
+          if (u.startsWith('blob:')) URL.revokeObjectURL(u);
         }
         pageUrlsRef.current = [];
         setPages([]);
+      }
+
+      if (shouldSyncPageList && !forceReloadPages) {
+        return;
       }
 
       if (remoteRoom.audio) {
@@ -512,6 +541,31 @@ export const App: React.FC = () => {
     []
   );
 
+  const clearStudentRoomWorkspace = useCallback(() => {
+    assetsSyncRequestIdRef.current += 1;
+    clearAllBoardSyncTimers();
+    lastSyncedJsonRef.current = {};
+    lastLoadedAssetsVersionRef.current = 0;
+    for (const u of pageUrlsRef.current) {
+      if (u.startsWith('blob:')) URL.revokeObjectURL(u);
+    }
+    pageUrlsRef.current = [];
+    if (audioUrlRef.current) {
+      URL.revokeObjectURL(audioUrlRef.current);
+      audioUrlRef.current = null;
+    }
+    setPages([]);
+    setAudio(null);
+    resetAllPages('local');
+    setSelectedEntity(null);
+    setEditingTextId(null);
+    setIsStudentFullscreen(false);
+    setLeftPageIndex(0);
+    setRightPageIndex(0);
+    setIsSplitView(false);
+    setFocusedSlot('left');
+  }, [clearAllBoardSyncTimers, resetAllPages]);
+
   const activeBoardKeyRef = useRef<string>('local');
 
   const {
@@ -549,7 +603,14 @@ export const App: React.FC = () => {
       selfRole,
       boardsByKey,
     }) => {
-      teacherSessionRef.current = { role: selfRole, participantId: selfParticipantId };
+      teacherSessionRef.current = {
+        role: selfRole,
+        participantId: selfParticipantId,
+        teacherToken:
+          selfRole === 'teacher'
+            ? getTeacherTokenForRoom(initialRoom.code)
+            : null,
+      };
       const initialBoardKey =
         selfRole === 'teacher'
           ? initialRoom.controls.collaborationMode === 'shared'
@@ -754,8 +815,34 @@ export const App: React.FC = () => {
         void applyRemoteRoomAssets(updatedRoom, true);
       }
     },
-    onControlsUpdated: () => {
+    onControlsUpdated: (nextControls, nextAllowedPages) => {
       // Student followTeacher & page-scope remapping handled reactively via useEffect
+      if (
+        teacherSessionRef.current?.role === 'student' &&
+        Array.isArray(nextAllowedPages) &&
+        connectedRoomCodeRef.current
+      ) {
+        const baseRoom: RoomSummary = liveRoomRef.current ?? {
+          code: connectedRoomCodeRef.current,
+          title: '',
+          teacherName: '',
+          assetsVersion: lastLoadedAssetsVersionRef.current,
+          controls: nextControls,
+          audioPlayback: { isPlaying: false, currentTime: 0, updatedAt: 0 },
+          pages: nextAllowedPages,
+          audio: null,
+          createdAt: Date.now(),
+        };
+        void applyRemoteRoomAssets(
+          {
+            ...baseRoom,
+            controls: nextControls,
+            pages: nextAllowedPages,
+          },
+          false,
+          { forceSyncPageList: true }
+        );
+      }
     },
     onAudioSync: () => {
       // Handled reactively via liveRoom?.audioPlayback prop on AudioPlayerBar
@@ -799,11 +886,15 @@ export const App: React.FC = () => {
       pushToast({ message: reason, variant: 'warning' });
     },
     onRoomClosed: () => {
+      const wasStudent = teacherSessionRef.current?.role === 'student';
       connectedRoomCodeRef.current = null;
       setIsLaserMode(false);
       setTeacherLocalLaser({ active: false, pageId: null, x: 0, y: 0 });
       setHasLocalUnsyncedAssets(false);
       teacherSessionRef.current = null;
+      if (wasStudent) {
+        clearStudentRoomWorkspace();
+      }
       const nextUrl = new URL(window.location.href);
       if (nextUrl.searchParams.has('room')) {
         nextUrl.searchParams.delete('room');
@@ -811,11 +902,15 @@ export const App: React.FC = () => {
       }
     },
     onRemovedFromRoom: () => {
+      const wasStudent = teacherSessionRef.current?.role === 'student';
       connectedRoomCodeRef.current = null;
       setIsLaserMode(false);
       setTeacherLocalLaser({ active: false, pageId: null, x: 0, y: 0 });
       setHasLocalUnsyncedAssets(false);
       teacherSessionRef.current = null;
+      if (wasStudent) {
+        clearStudentRoomWorkspace();
+      }
       const nextUrl = new URL(window.location.href);
       if (nextUrl.searchParams.has('room')) {
         nextUrl.searchParams.delete('room');
@@ -823,6 +918,8 @@ export const App: React.FC = () => {
       }
     },
   });
+
+  liveRoomRef.current = liveRoom;
 
   useEffect(() => {
     try {
@@ -1375,9 +1472,7 @@ export const App: React.FC = () => {
         });
       }
     } else {
-      const globalFocusedIndex = focusedPage
-        ? pages.findIndex((p) => p.id === focusedPage.id)
-        : -1;
+      const globalFocusedIndex = resolveGlobalPageIndex(focusedPage, pages);
       sendStudentStatus({
         currentPageIndex:
           globalFocusedIndex >= 0 ? globalFocusedIndex : focusedPageIndex,
@@ -1413,9 +1508,9 @@ export const App: React.FC = () => {
         ? (visiblePages[safeRightIndex] ?? null)
         : null;
     const focusedGlobalIdx = focusedPage
-      ? pages.findIndex((p) => p.id === focusedPage.id)
+      ? resolveGlobalPageIndex(focusedPage, pages)
       : leftVisiblePage
-        ? pages.findIndex((p) => p.id === leftVisiblePage.id)
+        ? resolveGlobalPageIndex(leftVisiblePage, pages)
         : -1;
     const primaryGlobalIdx = focusedGlobalIdx >= 0 ? focusedGlobalIdx : 0;
 
@@ -1424,7 +1519,7 @@ export const App: React.FC = () => {
       const secondaryPage =
         focusedSlot === 'right' ? leftVisiblePage : rightVisiblePage;
       if (secondaryPage && secondaryPage.id !== focusedPage?.id) {
-        const idx = pages.findIndex((p) => p.id === secondaryPage.id);
+        const idx = resolveGlobalPageIndex(secondaryPage, pages);
         if (idx >= 0) secondaryGlobalIdx = idx;
       }
     }
@@ -2728,19 +2823,25 @@ export const App: React.FC = () => {
   ]);
 
   const handleLeaveLiveRoom = useCallback(() => {
+    const wasStudent =
+      liveSession?.role === 'student' ||
+      teacherSessionRef.current?.role === 'student';
     connectedRoomCodeRef.current = null;
     setIsLaserMode(false);
     setTeacherLocalLaser({ active: false, pageId: null, x: 0, y: 0 });
     setHasLocalUnsyncedAssets(false);
     teacherSessionRef.current = null;
     disconnectLiveRoom();
+    if (wasStudent) {
+      clearStudentRoomWorkspace();
+    }
 
     const nextUrl = new URL(window.location.href);
     if (nextUrl.searchParams.has('room')) {
       nextUrl.searchParams.delete('room');
       window.history.replaceState({}, '', nextUrl.toString());
     }
-  }, [disconnectLiveRoom]);
+  }, [disconnectLiveRoom, liveSession?.role, clearStudentRoomWorkspace]);
 
   const handleConfirmDeleteLiveRoom = useCallback(async () => {
     if (isClosingLiveRoom || !liveSession || liveSession.role !== 'teacher') {
