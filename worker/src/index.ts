@@ -3217,6 +3217,83 @@ export class ClassroomRoom extends DurableObject<Env> {
       return;
     }
 
+    if (msgType === 'gamification_event') {
+      if (attachment.role !== 'teacher') return;
+      const rawEvent = msg.event as Record<string, unknown> | undefined;
+      if (!rawEvent || typeof rawEvent !== 'object') return;
+      const kind = rawEvent.kind;
+      const now = Date.now();
+      const eventId =
+        typeof rawEvent.eventId === 'string' && rawEvent.eventId.trim().length > 0
+          ? rawEvent.eventId.trim().slice(0, 64)
+          : `gm-${now}-${Math.random().toString(36).slice(2, 7)}`;
+      const triggeredBy = (attachment.name || 'Giáo viên').slice(0, 60);
+
+      if (kind === 'dice_roll') {
+        const rawVal =
+          typeof rawEvent.value === 'number' && Number.isFinite(rawEvent.value)
+            ? Math.trunc(rawEvent.value)
+            : 1;
+        const value = Math.max(1, Math.min(6, rawVal));
+        this.broadcastAll({
+          type: 'gamification_event',
+          event: { kind: 'dice_roll', eventId, value, triggeredBy, createdAt: now },
+        });
+        return;
+      }
+
+      if (kind === 'wheel_spin') {
+        const rawCandidates = Array.isArray(rawEvent.candidates)
+          ? rawEvent.candidates
+          : [];
+        const candidates: Array<{ id: string; name: string }> = [];
+        for (const item of rawCandidates) {
+          if (!item || typeof item !== 'object') continue;
+          const obj = item as Record<string, unknown>;
+          const id = typeof obj.id === 'string' ? obj.id.trim().slice(0, 80) : '';
+          const name = typeof obj.name === 'string' ? obj.name.trim().slice(0, 60) : '';
+          if (!id || !name) continue;
+          candidates.push({ id, name });
+          if (candidates.length >= 40) break;
+        }
+        if (candidates.length === 0) return;
+        const requestedWinnerId =
+          typeof rawEvent.winnerId === 'string' ? rawEvent.winnerId.trim() : '';
+        const winner =
+          candidates.find((c) => c.id === requestedWinnerId) ?? candidates[0];
+        this.broadcastAll({
+          type: 'gamification_event',
+          event: {
+            kind: 'wheel_spin',
+            eventId,
+            candidates,
+            winnerId: winner.id,
+            winnerName: winner.name,
+            triggeredBy,
+            createdAt: now,
+          },
+        });
+        return;
+      }
+
+      if (kind === 'show_podium') {
+        this.broadcastAll({
+          type: 'gamification_event',
+          event: { kind: 'show_podium', eventId, triggeredBy, createdAt: now },
+        });
+        return;
+      }
+
+      if (kind === 'close_game') {
+        this.broadcastAll({
+          type: 'gamification_event',
+          event: { kind: 'close_game', eventId, createdAt: now },
+        });
+        return;
+      }
+      return;
+    }
+
     if (msgType === 'request_sync') {
       const controls = this.getControls(meta);
       const visibleBoardKeys =

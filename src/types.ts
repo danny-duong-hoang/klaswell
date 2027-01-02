@@ -455,4 +455,35 @@ export interface AppSettings {
   showLiveCursors: boolean;
   /** Auto-dismiss delay (in seconds) for floating toast notifications (0 = manual close) */
   toastDurationSec: number;
+  /** Enable 2D/3D gamification animations, confetti, and student mascot */
+  gamificationEffects: boolean;
 }
+
+export type GamificationEvent =
+  | {
+      kind: 'dice_roll';
+      eventId: string;
+      value: number; // 1..6
+      triggeredBy: string;
+      createdAt: number;
+    }
+  | {
+      kind: 'wheel_spin';
+      eventId: string;
+      candidates: Array<{ id: string; name: string }>;
+      winnerId: string;
+      winnerName: string;
+      triggeredBy: string;
+      createdAt: number;
+    }
+  | {
+      kind: 'show_podium';
+      eventId: string;
+      triggeredBy: string;
+      createdAt: number;
+    }
+  | {
+      kind: 'close_game';
+      eventId: string;
+      createdAt: number;
+    };

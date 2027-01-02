@@ -8084,8 +8084,7 @@ textarea {
   left: 50%;
   transform: translateX(-50%);
   z-index: 210;
-  cursor: pointer;
-  animation: trophyPopIn 0.36s cubic-bezier(0.22, 1.3, 0.36, 1) forwards;
+  pointer-events: none;
 }
 
 .trophy-celebration-card {
@@ -8098,6 +8097,435 @@ textarea {
   border: 2px solid #f59e0b;
   box-shadow: 0 18px 40px rgba(180, 83, 9, 0.28),
     0 0 0 5px rgba(254, 243, 199, 0.72);
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.trophy-celebration-card.is-3d {
+  padding: 6px 20px 6px 8px;
+}
+
+.trophy-3d-canvas-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.trophy-3d-canvas {
+  display: block;
+}
+
+.trophy-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.trophy-combo-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #ef4444, #f97316);
+  color: #ffffff;
+  font-size: 0.74rem;
+  font-weight: 800;
+  box-shadow: 0 3px 10px rgba(239, 68, 68, 0.35);
+}
+
+/* Gamification Button in Live Bar */
+.live-chip-btn.is-gamification {
+  background: linear-gradient(135deg, #f5f3ff, #eef2ff);
+  border-color: #c4b5fd;
+  color: #5b21b6;
+}
+
+.live-chip-btn.is-gamification:hover,
+.live-chip-btn.is-gamification.is-active {
+  background: #ede9fe;
+  border-color: #8b5cf6;
+  color: #4c1d95;
+}
+
+/* Evolving 2D Student Mascot Widget */
+.student-mascot-widget {
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  z-index: 95;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.mascot-speech-bubble {
+  padding: 5px 10px;
+  border-radius: 12px 12px 12px 4px;
+  background: #ffffff;
+  border: 1.5px solid #93c5fd;
+  color: #1e3a8a;
+  font-size: 0.76rem;
+  font-weight: 800;
+  box-shadow: 0 8px 20px rgba(37, 99, 235, 0.16);
+  white-space: nowrap;
+}
+
+.mascot-card-inner {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px 6px 8px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1.5px solid #cbd5e1;
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.16);
+  backdrop-filter: blur(6px);
+  pointer-events: auto;
+}
+
+.student-mascot-widget.tier-1 .mascot-card-inner {
+  border-color: #60a5fa;
+}
+
+.student-mascot-widget.tier-2 .mascot-card-inner {
+  border-color: #f59e0b;
+  background: rgba(255, 251, 235, 0.96);
+}
+
+.student-mascot-widget.tier-3 .mascot-card-inner {
+  border-color: #eab308;
+  background: linear-gradient(135deg, #fffbeb 0%, #fef9c3 100%);
+  box-shadow: 0 10px 28px rgba(202, 138, 4, 0.28);
+}
+
+.mascot-collapse-btn {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  border: none;
+  background: rgba(241, 245, 249, 0.9);
+  color: #64748b;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.mascot-collapse-btn:hover {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+.mascot-owl-svg {
+  animation: mascotFloat 3.4s ease-in-out infinite;
+  flex-shrink: 0;
+}
+
+.mascot-owl-svg.is-cheering {
+  animation: none;
+}
+
+.mascot-eyes {
+  transform-origin: center 43px;
+  animation: mascotBlink 4.8s ease-in-out infinite;
+}
+
+.mascot-aura {
+  animation: mascotAuraPulse 2.4s ease-in-out infinite;
+  transform-origin: 44px 48px;
+}
+
+.mascot-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-right: 14px;
+}
+
+.mascot-title {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: #1e293b;
+  white-space: nowrap;
+}
+
+.mascot-trophies {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #b45309;
+}
+
+.mascot-next {
+  color: #64748b;
+  font-weight: 600;
+}
+
+.mascot-collapsed-pill {
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  z-index: 95;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1.5px solid #cbd5e1;
+  color: #92400e;
+  font-size: 0.82rem;
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.14);
+  cursor: pointer;
+}
+
+.mascot-collapsed-pill:hover {
+  border-color: #f59e0b;
+  background: #fffbeb;
+}
+
+@keyframes mascotFloat {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes mascotBlink {
+  0%,
+  44%,
+  48%,
+  100% {
+    transform: scaleY(1);
+  }
+  46% {
+    transform: scaleY(0.12);
+  }
+}
+
+@keyframes mascotAuraPulse {
+  0%,
+  100% {
+    transform: scale(0.96);
+    opacity: 0.65;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+
+/* Gamification Modals: 3D Dice, Lucky Wheel, Class Podium */
+.gamification-backdrop {
+  z-index: 220;
+}
+
+.gamification-modal-card {
+  width: min(440px, 94vw);
+  background: #ffffff;
+  border-radius: 22px;
+  padding: 20px 22px;
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.3);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  text-align: center;
+}
+
+.gamification-modal-card.is-wheel {
+  width: min(460px, 94vw);
+}
+
+.gamification-modal-card.is-podium {
+  width: min(520px, 95vw);
+  background: linear-gradient(180deg, #fffbeb 0%, #ffffff 42%);
+}
+
+.gamification-modal-actions {
+  justify-content: center;
+}
+
+.gamification-modal-actions .modal-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.modal-btn.is-trophy {
+  background: linear-gradient(135deg, #f59e0b, #d97706);
+  color: #ffffff;
+}
+
+.modal-btn.is-trophy:hover {
+  filter: brightness(1.06);
+}
+
+.dice-3d-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 210px;
+  background: radial-gradient(circle, #eff6ff 0%, #f8fafc 70%);
+  border-radius: 16px;
+  border: 1.5px solid #e2e8f0;
+}
+
+.dice-3d-canvas {
+  display: block;
+}
+
+.dice-fallback-face {
+  width: 112px;
+  height: 112px;
+  border-radius: 22px;
+  background: #ffffff;
+  border: 3px solid #cbd5e1;
+  box-shadow: 0 12px 26px rgba(15, 23, 42, 0.16);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 3rem;
+  font-weight: 900;
+  color: #1e293b;
+}
+
+.gamification-result-box {
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dice-result-pill,
+.wheel-winner-pill {
+  padding: 8px 18px;
+  border-radius: 999px;
+  background: #fef3c7;
+  border: 1.5px solid #f59e0b;
+  color: #92400e;
+  font-size: 0.96rem;
+}
+
+.gamification-rolling-text,
+.gamification-empty-text {
+  color: #64748b;
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+
+.lucky-wheel-wrap {
+  position: relative;
+  width: 260px;
+  height: 260px;
+  margin: 4px auto 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.lucky-wheel-pointer {
+  position: absolute;
+  top: -10px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 0;
+  height: 0;
+  border-left: 11px solid transparent;
+  border-right: 11px solid transparent;
+  border-top: 22px solid #ef4444;
+  filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.25));
+  z-index: 4;
+}
+
+.lucky-wheel-rotor {
+  width: 260px;
+  height: 260px;
+  filter: drop-shadow(0 12px 24px rgba(15, 23, 42, 0.2));
+}
+
+.podium-trophy-hero {
+  display: flex;
+  justify-content: center;
+  margin-top: -6px;
+}
+
+.podium-stage {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: end;
+  gap: 10px;
+  min-height: 205px;
+  padding: 8px 8px 0;
+}
+
+.podium-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.podium-student-badge {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+}
+
+.podium-student-name {
+  font-size: 0.9rem;
+  font-weight: 800;
+  color: #0f172a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 130px;
+}
+
+.podium-student-trophies {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #b45309;
+}
+
+.podium-bar {
+  width: 100%;
+  border-radius: 14px 14px 6px 6px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 10px;
+  color: #ffffff;
+  font-weight: 900;
+  font-size: 1.25rem;
+  box-shadow: 0 8px 18px rgba(15, 23, 42, 0.14);
+}
+
+.podium-col.rank-1 .podium-bar {
+  background: linear-gradient(180deg, #fbbf24 0%, #d97706 100%);
+}
+
+.podium-col.rank-2 .podium-bar {
+  background: linear-gradient(180deg, #94a3b8 0%, #475569 100%);
+}
+
+.podium-col.rank-3 .podium-bar {
+  background: linear-gradient(180deg, #fb923c 0%, #c2410c 100%);
 }
 
 .trophy-celebration-icon-ring {

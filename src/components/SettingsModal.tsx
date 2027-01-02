@@ -12,6 +12,7 @@ import {
   PanelTop,
   RotateCcw,
   SlidersHorizontal,
+  Sparkles,
   X,
 } from 'lucide-react';
 import { DEFAULT_APP_SETTINGS } from '../constants';
@@ -280,6 +281,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               data-testid="setting-show-live-cursors"
               checked={settings.showLiveCursors}
               onChange={() => toggle('showLiveCursors')}
+            />
+          </label>
+
+          <label className="setting-row" htmlFor="toggle-gamification-effects">
+            <div className="setting-icon-box indigo">
+              <Sparkles size={20} />
+            </div>
+            <div className="setting-info">
+              <span className="setting-label">
+                Hiệu ứng Gamification 2D / 3D &amp; Linh vật
+              </span>
+              <span className="setting-desc">
+                Bật cúp vàng 3D xoay, pháo hoa giấy, xúc xắc 3D, vòng quay gọi tên và linh vật Cú tiến hóa ở góc màn hình học sinh (tắt nếu thiết bị quá yếu).
+              </span>
+            </div>
+            <input
+              id="toggle-gamification-effects"
+              type="checkbox"
+              className="setting-switch"
+              data-testid="setting-gamification-effects"
+              checked={settings.gamificationEffects}
+              onChange={() => toggle('gamificationEffects')}
             />
           </label>
 

@@ -12,7 +12,6 @@ import {
   Settings2,
   SlidersHorizontal,
   Timer,
-  Trophy,
   UserCheck,
   ZoomIn,
   ZoomOut,
@@ -23,7 +22,14 @@ import { ClassroomDashboard } from './components/ClassroomDashboard';
 import { ClassOverviewModal } from './components/ClassOverviewModal';
 import { ClassroomTimerWidget } from './components/ClassroomTimerWidget';
 import { ConfirmModal } from './components/ConfirmModal';
+import {
+  ClassPodiumModal,
+  Dice3DModal,
+  LuckyWheelModal,
+} from './components/GamificationModals';
 import { LessonLibraryModal } from './components/LessonLibraryModal';
+import { StudentMascotWidget } from './components/StudentMascotWidget';
+import { TrophyCelebrationOverlay } from './components/TrophyCelebrationOverlay';
 import { LiveClassroomBar } from './components/LiveClassroomBar';
 import { LiveClassroomModal } from './components/LiveClassroomModal';
 import { PageNavigationBar } from './components/PageNavigationBar';
@@ -113,6 +119,7 @@ import type {
   CollaborationMode,
   ColourOption,
   EnginePresetId,
+  GamificationEvent,
   LaserPointerState,
   ParticipantInfo,
   ReadingTextDocument,
@@ -204,6 +211,10 @@ function loadSavedSettings(): AppSettings {
         parsed.toastDurationSec !== undefined
           ? normalizeToastDurationSec(parsed.toastDurationSec)
           : DEFAULT_APP_SETTINGS.toastDurationSec,
+      gamificationEffects:
+        typeof parsed.gamificationEffects === 'boolean'
+          ? parsed.gamificationEffects
+          : DEFAULT_APP_SETTINGS.gamificationEffects,
     };
   } catch {
     return { ...DEFAULT_APP_SETTINGS };
@@ -337,9 +348,16 @@ export const App: React.FC = () => {
     studentName: string;
     delta: number;
     totalCount: number;
+    comboCount: number;
     key: number;
   } | null>(null);
   const trophyCelebrationTimerRef = useRef<number | null>(null);
+  const trophyComboRef = useRef<{ count: number; lastAt: number }>({
+    count: 0,
+    lastAt: 0,
+  });
+  const [activeGamificationEvent, setActiveGamificationEvent] =
+    useState<GamificationEvent | null>(null);
   const prevRaisedHandIdsRef = useRef<Set<string>>(new Set());
   const hasSeededRaisedHandsRef = useRef<boolean>(false);
   const [teacherViewedBoardKey, setTeacherViewedBoardKey] =
@@ -592,6 +610,7 @@ export const App: React.FC = () => {
     removeStudents,
     awardTrophies,
     lowerStudentHands,
+    sendGamificationEvent,
     subscribeCursors,
     getCursorsSnapshot,
     subscribeBoards,
@@ -857,6 +876,11 @@ export const App: React.FC = () => {
         );
         if (!selfReward) return;
         playTrophyChime();
+        const now = Date.now();
+        const prevCombo = trophyComboRef.current;
+        const nextCombo =
+          now - prevCombo.lastAt <= 8000 ? prevCombo.count + 1 : 1;
+        trophyComboRef.current = { count: nextCombo, lastAt: now };
         if (trophyCelebrationTimerRef.current !== null) {
           window.clearTimeout(trophyCelebrationTimerRef.current);
         }
@@ -865,12 +889,13 @@ export const App: React.FC = () => {
           studentName: selfReward.name,
           delta: event.delta,
           totalCount: selfReward.trophiesCount,
-          key: Date.now(),
+          comboCount: nextCombo,
+          key: now,
         });
         trophyCelebrationTimerRef.current = window.setTimeout(() => {
           setTrophyCelebration(null);
           trophyCelebrationTimerRef.current = null;
-        }, 2800);
+        }, 3200);
       } else if (event.students.length > 0) {
         const label =
           event.students.length === 1
@@ -881,6 +906,13 @@ export const App: React.FC = () => {
           variant: 'success',
         });
       }
+    },
+    onGamificationEvent: (event) => {
+      if (event.kind === 'close_game') {
+        setActiveGamificationEvent(null);
+        return;
+      }
+      setActiveGamificationEvent(event);
     },
     onActionRejected: (reason) => {
       pushToast({ message: reason, variant: 'warning' });
@@ -1247,6 +1279,59 @@ export const App: React.FC = () => {
     () => liveParticipants.filter((p) => p.role === 'student'),
     [liveParticipants]
   );
+
+  const handleTriggerDiceRoll = useCallback(() => {
+    if (!liveSession || liveSession.role !== 'teacher') return;
+    const value = Math.floor(Math.random() * 6) + 1;
+    sendGamificationEvent({
+      kind: 'dice_roll',
+      eventId: `dice-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      value,
+      triggeredBy: liveSession.name,
+      createdAt: Date.now(),
+    });
+  }, [liveSession, sendGamificationEvent]);
+
+  const handleTriggerLuckyWheel = useCallback(() => {
+    if (!liveSession || liveSession.role !== 'teacher') return;
+    const onlineCandidates = studentParticipantsOnly.filter((s) => s.online);
+    const pool =
+      onlineCandidates.length > 0 ? onlineCandidates : studentParticipantsOnly;
+    if (pool.length === 0) return;
+    const winner = pool[Math.floor(Math.random() * pool.length)];
+    sendGamificationEvent({
+      kind: 'wheel_spin',
+      eventId: `wheel-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      candidates: pool.map((s) => ({ id: s.id, name: s.name })),
+      winnerId: winner.id,
+      winnerName: winner.name,
+      triggeredBy: liveSession.name,
+      createdAt: Date.now(),
+    });
+  }, [liveSession, studentParticipantsOnly, sendGamificationEvent]);
+
+  const handleTriggerClassPodium = useCallback(() => {
+    if (!liveSession || liveSession.role !== 'teacher') return;
+    if (studentParticipantsOnly.length === 0) return;
+    sendGamificationEvent({
+      kind: 'show_podium',
+      eventId: `podium-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      triggeredBy: liveSession.name,
+      createdAt: Date.now(),
+    });
+  }, [liveSession, studentParticipantsOnly.length, sendGamificationEvent]);
+
+  const handleCloseGamificationModal = useCallback(() => {
+    if (liveSession?.role === 'teacher') {
+      sendGamificationEvent({
+        kind: 'close_game',
+        eventId: `close-${Date.now()}`,
+        createdAt: Date.now(),
+      });
+    } else {
+      setActiveGamificationEvent(null);
+    }
+  }, [liveSession?.role, sendGamificationEvent]);
 
   // Track newly raised student hands and notify the teacher cleanly
   useEffect(() => {
@@ -3276,29 +3361,17 @@ export const App: React.FC = () => {
           onCurrentRoomDeleted={() => handleLeaveLiveRoom()}
         />
         {trophyCelebration && (
-        <div
-          key={trophyCelebration.key}
-          className="trophy-celebration-overlay"
-          data-testid="trophy-celebration-banner"
-          role="status"
-          onClick={() => setTrophyCelebration(null)}
-        >
-          <div className="trophy-celebration-card">
-            <div className="trophy-celebration-icon-ring">
-              <Trophy size={34} />
-            </div>
-            <div className="trophy-celebration-text">
-              <strong>
-                Chúc mừng {trophyCelebration.studentName}! +{trophyCelebration.delta} Cúp
-              </strong>
-              <span>
-                {trophyCelebration.teacherName} đã tặng bạn cúp khen ngợi · Tổng:{' '}
-                <b>🏆 {trophyCelebration.totalCount}</b>
-              </span>
-            </div>
-          </div>
-        </div>
-      )}
+          <TrophyCelebrationOverlay
+            key={trophyCelebration.key}
+            studentName={trophyCelebration.studentName}
+            teacherName={trophyCelebration.teacherName}
+            delta={trophyCelebration.delta}
+            totalCount={trophyCelebration.totalCount}
+            comboCount={trophyCelebration.comboCount}
+            effectsEnabled={settings.gamificationEffects}
+            onDismiss={() => setTrophyCelebration(null)}
+          />
+        )}
 
       <ToastViewport />
       </>
@@ -3627,6 +3700,15 @@ export const App: React.FC = () => {
             liveSession.role === 'teacher'
               ? (studentIds, delta = 1) => awardTrophies(studentIds, delta)
               : undefined
+          }
+          onTriggerDiceRoll={
+            liveSession.role === 'teacher' ? handleTriggerDiceRoll : undefined
+          }
+          onTriggerLuckyWheel={
+            liveSession.role === 'teacher' ? handleTriggerLuckyWheel : undefined
+          }
+          onTriggerClassPodium={
+            liveSession.role === 'teacher' ? handleTriggerClassPodium : undefined
           }
           onSubmitWork={(submitted) => sendStudentStatus({ submitted })}
           onLeaveRoom={handleLeaveLiveRoom}
@@ -4603,29 +4685,63 @@ export const App: React.FC = () => {
         onCancel={() => setStudentPendingRemove(null)}
       />
 
+      {liveSession?.role === 'student' &&
+        settings.gamificationEffects &&
+        !isDashboardView &&
+        !isAdminView && (() => {
+          const selfStudent = liveParticipants.find(
+            (p) => p.id === liveSession.participantId
+          );
+          return (
+            <StudentMascotWidget
+              trophiesCount={selfStudent?.trophiesCount ?? 0}
+              isHandRaised={selfStudent?.handRaisedAt != null}
+              isSubmitted={Boolean(selfStudent?.submittedAt)}
+              celebrationKey={trophyCelebration?.key ?? null}
+            />
+          );
+        })()}
+
+      {activeGamificationEvent?.kind === 'dice_roll' && (
+        <Dice3DModal
+          event={activeGamificationEvent}
+          isTeacher={liveSession?.role === 'teacher'}
+          effectsEnabled={settings.gamificationEffects}
+          onRollAgain={handleTriggerDiceRoll}
+          onClose={handleCloseGamificationModal}
+        />
+      )}
+
+      {activeGamificationEvent?.kind === 'wheel_spin' && (
+        <LuckyWheelModal
+          event={activeGamificationEvent}
+          isTeacher={liveSession?.role === 'teacher'}
+          effectsEnabled={settings.gamificationEffects}
+          onSpinAgain={handleTriggerLuckyWheel}
+          onAwardWinnerTrophy={(winnerId) => awardTrophies([winnerId], 1)}
+          onClose={handleCloseGamificationModal}
+        />
+      )}
+
+      {activeGamificationEvent?.kind === 'show_podium' && (
+        <ClassPodiumModal
+          participants={liveParticipants}
+          effectsEnabled={settings.gamificationEffects}
+          onClose={handleCloseGamificationModal}
+        />
+      )}
+
       {trophyCelebration && (
-        <div
+        <TrophyCelebrationOverlay
           key={trophyCelebration.key}
-          className="trophy-celebration-overlay"
-          data-testid="trophy-celebration-banner"
-          role="status"
-          onClick={() => setTrophyCelebration(null)}
-        >
-          <div className="trophy-celebration-card">
-            <div className="trophy-celebration-icon-ring">
-              <Trophy size={34} />
-            </div>
-            <div className="trophy-celebration-text">
-              <strong>
-                Chúc mừng {trophyCelebration.studentName}! +{trophyCelebration.delta} Cúp
-              </strong>
-              <span>
-                {trophyCelebration.teacherName} đã tặng bạn cúp khen ngợi · Tổng:{' '}
-                <b>🏆 {trophyCelebration.totalCount}</b>
-              </span>
-            </div>
-          </div>
-        </div>
+          studentName={trophyCelebration.studentName}
+          teacherName={trophyCelebration.teacherName}
+          delta={trophyCelebration.delta}
+          totalCount={trophyCelebration.totalCount}
+          comboCount={trophyCelebration.comboCount}
+          effectsEnabled={settings.gamificationEffects}
+          onDismiss={() => setTrophyCelebration(null)}
+        />
       )}
 
       <ToastViewport />

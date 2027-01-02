@@ -7,8 +7,10 @@ import {
   ChevronDown,
   Columns2,
   Copy,
+  Dices,
   Eye,
   EyeOff,
+  Gamepad2,
   Hand,
   Layers,
   LayoutGrid,
@@ -20,6 +22,7 @@ import {
   RefreshCw,
   Send,
   SlidersHorizontal,
+  Sparkles,
   Timer,
   Trash2,
   Trophy,
@@ -89,6 +92,9 @@ interface LiveClassroomBarProps {
   onToggleRaiseHand?: (raised: boolean) => void;
   onLowerStudentHands?: (studentIds: string[]) => void;
   onAwardTrophy?: (studentIds: string[], delta?: number) => void;
+  onTriggerDiceRoll?: () => void;
+  onTriggerLuckyWheel?: () => void;
+  onTriggerClassPodium?: () => void;
   onSubmitWork: (submitted: boolean) => void;
   onLeaveRoom: () => void;
   onCloseAndDeleteRoom?: () => void;
@@ -138,6 +144,9 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
   onToggleRaiseHand,
   onLowerStudentHands,
   onAwardTrophy,
+  onTriggerDiceRoll,
+  onTriggerLuckyWheel,
+  onTriggerClassPodium,
   onSubmitWork,
   onLeaveRoom,
   onCloseAndDeleteRoom,
@@ -146,11 +155,12 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
 }) => {
   const [copied, setCopied] = useState(false);
   const [openMenu, setOpenMenu] = useState<
-    'page-nav' | 'permissions' | 'exit' | 'student-actions' | null
+    'page-nav' | 'permissions' | 'gamification' | 'exit' | 'student-actions' | null
   >(null);
   const [studentActionAlignRight, setStudentActionAlignRight] = useState(false);
   const pageNavMenuRef = useRef<HTMLDivElement | null>(null);
   const permissionsMenuRef = useRef<HTMLDivElement | null>(null);
+  const gamificationMenuRef = useRef<HTMLDivElement | null>(null);
   const exitMenuRef = useRef<HTMLDivElement | null>(null);
   const studentActionMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -169,6 +179,12 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
       if (
         openMenu === 'permissions' &&
         permissionsMenuRef.current?.contains(target)
+      ) {
+        return;
+      }
+      if (
+        openMenu === 'gamification' &&
+        gamificationMenuRef.current?.contains(target)
       ) {
         return;
       }
@@ -726,6 +742,106 @@ export const LiveClassroomBar: React.FC<LiveClassroomBarProps> = ({
                 </div>
               )}
             </div>
+
+            {(onTriggerDiceRoll || onTriggerLuckyWheel || onTriggerClassPodium) && (
+              <div className="live-dropdown-wrap" ref={gamificationMenuRef}>
+                <button
+                  type="button"
+                  className={`live-chip-btn is-gamification ${
+                    openMenu === 'gamification' ? 'is-active' : ''
+                  }`}
+                  data-testid="btn-live-gamification-menu"
+                  aria-expanded={openMenu === 'gamification'}
+                  onClick={() =>
+                    setOpenMenu((prev) =>
+                      prev === 'gamification' ? null : 'gamification'
+                    )
+                  }
+                  title="Trò chơi & hoạt động khuấy động lớp học"
+                >
+                  <Gamepad2 size={14} />
+                  <span>Vui học</span>
+                  <ChevronDown size={13} />
+                </button>
+
+                {openMenu === 'gamification' && (
+                  <div
+                    className="live-dropdown-popover"
+                    data-testid="live-gamification-popover"
+                    role="menu"
+                  >
+                    {onTriggerDiceRoll && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="live-dropdown-item"
+                        data-testid="btn-game-dice"
+                        onClick={() => {
+                          setOpenMenu(null);
+                          onTriggerDiceRoll();
+                        }}
+                      >
+                        <Dices size={15} />
+                        <div className="live-dropdown-item-text">
+                          <strong>Tung Xúc xắc 3D</strong>
+                          <span>Đồng bộ kết quả 1–6 cho cả lớp</span>
+                        </div>
+                      </button>
+                    )}
+                    {onTriggerLuckyWheel && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="live-dropdown-item"
+                        data-testid="btn-game-wheel"
+                        disabled={students.length === 0}
+                        title={
+                          students.length === 0
+                            ? 'Cần ít nhất 1 học sinh trong lớp để quay gọi tên'
+                            : undefined
+                        }
+                        onClick={() => {
+                          if (students.length === 0) return;
+                          setOpenMenu(null);
+                          onTriggerLuckyWheel();
+                        }}
+                      >
+                        <Sparkles size={15} />
+                        <div className="live-dropdown-item-text">
+                          <strong>Vòng quay gọi tên</strong>
+                          <span>Chọn ngẫu nhiên 1 học sinh đang trong lớp</span>
+                        </div>
+                      </button>
+                    )}
+                    {onTriggerClassPodium && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="live-dropdown-item"
+                        data-testid="btn-game-podium"
+                        disabled={students.length === 0}
+                        title={
+                          students.length === 0
+                            ? 'Cần ít nhất 1 học sinh trong lớp để mở bục vinh danh'
+                            : undefined
+                        }
+                        onClick={() => {
+                          if (students.length === 0) return;
+                          setOpenMenu(null);
+                          onTriggerClassPodium();
+                        }}
+                      >
+                        <Trophy size={15} />
+                        <div className="live-dropdown-item-text">
+                          <strong>Bục Vinh Danh 3D</strong>
+                          <span>Tôn vinh Top 3 học sinh nhiều cúp nhất</span>
+                        </div>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
             {hasLocalUnsyncedAssets && (
               <button

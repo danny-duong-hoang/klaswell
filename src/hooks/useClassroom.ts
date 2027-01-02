@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   AudioPlaybackState,
+  GamificationEvent,
   LaserPointerState,
   LiveRole,
   ParticipantInfo,
@@ -63,6 +64,7 @@ interface UseClassroomCallbacks {
   ) => void;
   onAudioSync: (playback: AudioPlaybackState) => void;
   onTrophyAwarded?: (event: TrophyAwardedEvent) => void;
+  onGamificationEvent?: (event: GamificationEvent) => void;
   onActionRejected?: (reason: string) => void;
   onRoomClosed?: (reason: string) => void;
   onRemovedFromRoom?: (reason: string) => void;
@@ -533,6 +535,14 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
           return;
         }
 
+        if (msgType === 'gamification_event') {
+          const event = msg.event as GamificationEvent | undefined;
+          if (event && typeof event === 'object' && typeof event.kind === 'string') {
+            callbacksRef.current.onGamificationEvent?.(event);
+          }
+          return;
+        }
+
         if (msgType === 'room_closed' || msgType === 'removed_from_room') {
           const reason =
             (msg.reason as string) ||
@@ -832,6 +842,16 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
     [sendMessage]
   );
 
+  const sendGamificationEvent = useCallback(
+    (event: GamificationEvent) => {
+      sendMessage({
+        type: 'gamification_event',
+        event,
+      });
+    },
+    [sendMessage]
+  );
+
   const getCachedBoard = useCallback(
     (boardKey: string): Record<string, WorkSnapshot> => {
       return boardsByKeyRef.current[boardKey] ?? {};
@@ -863,6 +883,7 @@ export function useClassroom(callbacks: UseClassroomCallbacks) {
     removeStudents,
     awardTrophies,
     lowerStudentHands,
+    sendGamificationEvent,
     subscribeCursors,
     getCursorsSnapshot,
     subscribeBoards,

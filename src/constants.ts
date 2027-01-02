@@ -19,6 +19,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   silentStudentInspection: true,
   showLiveCursors: true,
   toastDurationSec: 3,
+  gamificationEffects: true,
 };
 
 export const WORKSHEET_FONT_FAMILY = "'Segoe UI', 'Trebuchet MS', Arial, sans-serif";
