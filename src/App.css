@@ -2051,6 +2051,15 @@ textarea {
   background: #b91c1c;
 }
 
+.modal-btn.is-primary {
+  background: var(--brand-blue);
+  color: #ffffff;
+}
+
+.modal-btn.is-primary:hover {
+  background: var(--brand-blue-dark);
+}
+
 /* Settings Modal */
 .settings-modal-card {
   width: 100%;
@@ -4698,12 +4707,23 @@ textarea {
 
 /* Reading Page Creator Modal */
 .reading-creator-modal-card {
-  width: min(920px, 95vw);
+  width: min(960px, 95vw);
+  max-width: 960px;
   max-height: 90vh;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 14px;
+  text-align: left;
+}
+
+.reading-creator-modal-card .modal-actions {
+  justify-content: flex-end;
+}
+
+.reading-creator-modal-card .modal-btn {
+  flex: 0 1 auto;
+  padding: 0 20px;
 }
 
 .reading-creator-top-row {
